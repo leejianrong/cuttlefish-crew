@@ -53,6 +53,10 @@ node shapes) shows as code, so draw those as an SVG file instead. See ADR-0056.
 An HTML file must be self-contained: inline CSS and JavaScript, no network and no files from outside. It runs in a
 frame with no access to the dashboard, so a `fetch` or a look at `window.parent` fails. See ADR-0056 and ADR-0036.
 
+A slide deck moves on the arrow keys, a horizontal swipe and its own Next and Previous buttons, and stays readable on a
+phone held sideways. The dashboard focuses a deck's frame when it opens, so the arrow keys work without a click, and
+**Replay** under any design starts it again.
+
 ## Present mode: a walk-through in order
 
 To walk you through several files, an agent writes `.cuttlefish/artifacts/present.json`, at the top of the artifacts

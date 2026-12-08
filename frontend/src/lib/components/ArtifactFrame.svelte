@@ -48,6 +48,10 @@
       srcdoc={doc}
       referrerpolicy="no-referrer"
       class:tall
+      onload={(e) => {
+        // A deck takes the arrow keys, which only reach a frame that has focus.
+        if (path.startsWith("slides/")) (e.currentTarget as HTMLIFrameElement).focus();
+      }}
     ></iframe>
   {/key}
   <p class="note body-small muted">
