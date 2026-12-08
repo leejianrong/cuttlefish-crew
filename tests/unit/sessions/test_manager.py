@@ -354,3 +354,21 @@ def test_a_claude_model_comes_from_the_environment_as_a_flag_and_nothing_else() 
     assert claude_model_args({name: "sonnet[1m]"}) == ["--model", "sonnet[1m]"]
     assert claude_model_args({name: "--dangerously-skip-permissions"}) == []
     assert claude_model_args({name: "a b"}) == []
+
+
+def test_resume_target_points_the_next_launch_at_an_earlier_conversation(tmp_path: Path) -> None:
+    from cuttlefish.sessions.manager import _read, note_session_id, resume_target
+
+    old = "11111111-1111-4111-8111-111111111111"
+    new = "22222222-2222-4222-8222-222222222222"
+    resume_target(str(tmp_path), old)
+    record = _read(str(tmp_path))
+    assert (record["backend"], record["session_id"], record["launched"]) == (
+        "claude-code",
+        old,
+        True,
+    )
+    assert note_session_id(str(tmp_path), new) is True  # a /clear is a change
+    assert note_session_id(str(tmp_path), new) is False
+    with pytest.raises(ValueError):
+        resume_target(str(tmp_path), "../../etc/passwd")

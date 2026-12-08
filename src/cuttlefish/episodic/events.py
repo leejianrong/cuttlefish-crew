@@ -575,6 +575,19 @@ class SessionBlocked:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class AgentSessionLaunched:
+    """The project's agent got a conversation id (CUT-295): a start or relaunch, or Claude Code
+    moving to a new one after ``/clear``. The list of earlier sessions is read from these, not from
+    a second record (ADR-0004). ``action`` is ``started``, ``relaunched`` or ``cleared``."""
+
+    EVENT_TYPE: ClassVar[str] = "AgentSessionLaunched"
+
+    session_id: str
+    backend: str
+    action: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class PullRequestOpened:
     """A pull request was opened (or found already open) for a goal's branch (CUT-241, ADR-0049).
     ``title`` is the text sent to the forge, already scrubbed of secrets."""
@@ -697,6 +710,7 @@ EventPayload = (
     | EnvironmentPrepared
     | AutopilotUpdated
     | SessionBlocked
+    | AgentSessionLaunched
     | PullRequestOpened
     | ScheduleRan
     | ScheduleSkipped
@@ -739,6 +753,7 @@ _REGISTRY: Mapping[str, type[Any]] = {
         EnvironmentPrepared,
         AutopilotUpdated,
         SessionBlocked,
+        AgentSessionLaunched,
         PullRequestOpened,
         ScheduleRan,
         ScheduleSkipped,

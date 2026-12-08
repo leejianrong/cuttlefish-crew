@@ -260,6 +260,11 @@ The **Agent session** card on a project's Overview (also the MCP tools `get_agen
   `codex resume --last` or `kopicode -resume <id>`.
 - **Stop session** ends it on purpose and it is not brought back at the next start; **Resume
   session** picks the same conversation up.
+- **Earlier sessions** on the card lists the project's other Claude Code conversations (a start, a
+  relaunch into a new one, or a `/clear`), read from the journal, with **Resume** on each while the builder
+  is stopped (`GET /api/projects/{id}/agent-sessions`, `POST .../agent-session/resume`). Resume is refused
+  while a session is running. Codex and kopicode do not give each conversation an id, so they show no list.
+  Sessions from before this was added are not listed.
 
 The project's **Terminal** tab is that tmux session in the browser: type to the agent, answer its permission
 prompts, watch it work. It uses the same sign-in as the rest of the dashboard (the token on loopback, the

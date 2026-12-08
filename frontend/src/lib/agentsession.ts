@@ -1,7 +1,8 @@
 // The Agent session card's words (CUT-95): what state the tmux session is in, and which of
 // three things happened when it last came up. Kept out of the component so it is unit-tested.
 
-import type { AgentSession } from "./api";
+import type { AgentSession, PastSession } from "./api";
+import { agoIso } from "./artifacts";
 
 export const BACKEND_LABELS: Record<string, string> = {
   "claude-code": "Claude Code",
@@ -17,6 +18,11 @@ export const TERMINAL_COMMAND_NOTE =
 
 export function isTerminalCommand(session: Pick<AgentSession, "backend">): boolean {
   return session.backend === "terminal";
+}
+
+/** `Claude Code · started 3 h ago · 1a2b3c4d`, for a row of the earlier-sessions list. */
+export function pastSessionText(row: PastSession, now = Date.now() / 1000): string {
+  return `${backendLabel(row.backend)} · started ${agoIso(row.first_at, now)} · ${row.session_id.slice(0, 8)}`;
 }
 
 export function backendLabel(backend: string | null): string {

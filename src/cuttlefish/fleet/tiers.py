@@ -68,6 +68,7 @@ ROUTE_TIERS: dict[tuple[str, str], Tier | None] = {
     ("GET", "/api/projects"): Tier.VIEW,
     ("GET", "/api/projects/{project_id}"): Tier.VIEW,
     ("GET", "/api/projects/{project_id}/agent-session"): Tier.VIEW,
+    ("GET", "/api/projects/{project_id}/agent-sessions"): Tier.VIEW,
     ("GET", "/api/projects/{project_id}/goal"): Tier.VIEW,
     # The goal's changed code, bounded, with secret-looking and ignored files left out. View, not
     # more: it only reads, and the journal (also View) already carries what the agent wrote and ran.
@@ -108,6 +109,7 @@ ROUTE_TIERS: dict[tuple[str, str], Tier | None] = {
     ("POST", "/api/projects/{project_id}/goal"): Tier.APPROVE,
     ("POST", "/api/projects/{project_id}/autopilot/{action}"): Tier.APPROVE,
     ("POST", "/api/projects/{project_id}/agent-session/start"): Tier.APPROVE,
+    ("POST", "/api/projects/{project_id}/agent-session/resume"): Tier.APPROVE,
     ("POST", "/api/projects/{project_id}/agent-session/stop"): Tier.APPROVE,
     ("GET", "/api/devices"): Tier.APPROVE,
     ("GET", "/api/workers"): Tier.APPROVE,

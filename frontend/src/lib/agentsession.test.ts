@@ -1,11 +1,12 @@
 // Unit: the Agent session card's copy (agentsession.ts).
 
 import { describe, expect, it } from "vitest";
-import type { AgentSession } from "./api";
+import type { AgentSession, PastSession } from "./api";
 import {
   TERMINAL_COMMAND_NOTE,
   backendLabel,
   isTerminalCommand,
+  pastSessionText,
   explanation,
   lastActionText,
   stateText,
@@ -95,5 +96,20 @@ describe("a terminal command (CUT-233)", () => {
     const text = lastActionText({ ...cmd, last_action: "relaunched" });
     expect(text).toContain("from the start");
     expect(text).not.toContain("conversation carries on");
+  });
+});
+
+describe("pastSessionText", () => {
+  it("names the backend, when it started and the first part of the id", () => {
+    const row: PastSession = {
+      session_id: "11111111-1111-4111-8111-111111111111",
+      backend: "claude-code",
+      first_at: "2026-12-08T10:00:00Z",
+      last_at: "2026-12-08T10:00:00Z",
+      current: false,
+      resumable: true,
+    };
+    const now = Date.parse("2026-12-08T13:00:00Z") / 1000;
+    expect(pastSessionText(row, now)).toBe("Claude Code · started 3 h ago · 11111111");
   });
 });

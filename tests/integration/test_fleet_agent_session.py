@@ -865,3 +865,36 @@ def test_an_auto_project_runs_every_goal_in_a_worktree_without_opting_in(rig: Ri
     ).json()["goal"]
     assert goal["branch"].startswith("cuttlefish/tidy-up-")
     assert rig.launches()[-1] == str(Path(goal["worktree"]).resolve())
+
+
+def test_earlier_sessions_are_listed_from_the_journal_and_one_can_be_resumed(rig: Rig) -> None:
+    """CUT-295: each launch is journaled with its conversation id; the list is read back from the
+    journal, a running builder refuses a resume, and a stopped one relaunches into the old id."""
+    project = rig.store.register(name="alpha", root=str(rig.root), backend="claude-code")
+    with _client(rig.daemon()) as client:
+        base = f"/api/projects/{project.id}"
+
+        first = client.post(f"{base}/agent-session/start", json={}).json()["session_id"]
+        client.post(f"{base}/agent-session/stop")
+        (rig.root / ".cuttlefish" / "agent-session.json").unlink()  # a conversation of its own
+        second = client.post(f"{base}/agent-session/start", json={}).json()["session_id"]
+        assert first != second
+
+        rows = client.get(f"{base}/agent-sessions").json()["sessions"]
+        assert [r["session_id"] for r in rows] == [second, first]
+        assert [(r["current"], r["resumable"]) for r in rows] == [(True, False), (False, True)]
+
+        running = client.post(f"{base}/agent-session/resume", json={"session_id": first})
+        assert running.status_code == 409 and "stop it" in running.json()["detail"]
+        client.post(f"{base}/agent-session/stop")
+        assert (
+            client.post(f"{base}/agent-session/resume", json={"session_id": "nope"}).status_code
+            == 409
+        )
+        assert client.post(f"{base}/agent-session/resume", json={}).status_code == 400
+
+        resumed = client.post(f"{base}/agent-session/resume", json={"session_id": first}).json()
+        assert resumed["session_id"] == first and resumed["state"] == "running"
+        assert f"--resume {first}" in rig.launches()[-1]
+        now = client.get(f"{base}/agent-sessions").json()["sessions"]
+        assert [r["current"] for r in now if r["session_id"] == first] == [True]

@@ -27,7 +27,7 @@ from cuttlefish.delegate.codex_app_server import inside
 from cuttlefish.delegate.consent import ConsentPolicy, command_line
 from cuttlefish.delegate.never_allowed import default_branch_reason, repo_default_branches
 from cuttlefish.delegate.presets import resolve_allow
-from cuttlefish.episodic.events import SessionBlocked
+from cuttlefish.episodic.events import AgentSessionLaunched, SessionBlocked
 from cuttlefish.projects.store import Project
 from cuttlefish.requests import WHY, UnknownRequestError
 from cuttlefish.sessions.manager import note_session_id
@@ -168,8 +168,10 @@ class ClaudeHooks:
         if reported:
             self._transcripts[project.id] = reported
         sid = _str(payload.get("session_id"))
-        if sid:
-            await asyncio.to_thread(note_session_id, project.root, sid)
+        if sid and await asyncio.to_thread(note_session_id, project.root, sid):
+            self._daemon.append_session_event(
+                project, AgentSessionLaunched(sid, "claude-code", "cleared")
+            )
         if event in ("UserPromptSubmit", "PreToolUse", "PostToolUse"):
             self._terminal_dialog.discard(project.id)
             self._activity[project.id] = ("busy", time.monotonic())
