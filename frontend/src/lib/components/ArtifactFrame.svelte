@@ -17,6 +17,8 @@
 
   let doc = $state<string | null>(null);
   let failed = $state(false);
+  // A new frame starts the design again, which is all "replay" is for an animation or a deck.
+  let run = $state(0);
 
   $effect(() => {
     const wanted = path;
@@ -39,14 +41,17 @@
 </script>
 
 {#if doc !== null}
-  <iframe
-    title={label}
-    sandbox={FRAME_SANDBOX}
-    srcdoc={doc}
-    referrerpolicy="no-referrer"
-    class:tall
-  ></iframe>
+  {#key run}
+    <iframe
+      title={label}
+      sandbox={FRAME_SANDBOX}
+      srcdoc={doc}
+      referrerpolicy="no-referrer"
+      class:tall
+    ></iframe>
+  {/key}
   <p class="note body-small muted">
+    <button class="btn btn-text sm" type="button" onclick={() => run++}>Replay</button>
     Runs in a sandbox: scripts work, but it cannot reach the network, the dashboard or your files.
     Anything it loads from outside its own file is blocked.
   </p>
@@ -71,5 +76,8 @@
 
   .note {
     margin: 0.5rem 0 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 </style>
