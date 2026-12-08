@@ -31,6 +31,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import re
 import secrets
 import signal
 import socket
@@ -137,6 +138,8 @@ DEFAULT_FLEET_PORT = 8420
 #: dashboard must be able to tell which mode is active, and log in, before it
 #: has ever held a token or session.
 _PUBLIC_PATHS = frozenset({"/api/auth-mode", "/api/login"})
+#: A route about one project, for holding the manager credential to its list (CUT-255).
+_PROJECT_PATH = re.compile(r"^/api/projects/([^/]+)")
 
 #: The route a Claude Code session's hook script posts to, and the header that authenticates it. A
 #: separate token from the owner's: it can raise a Needs you card and cannot answer one (ADR-0040).
@@ -189,6 +192,7 @@ def _project_json(daemon: FleetDaemon, project_id: str, *, summary: bool = False
             else {}
         ),
         "delegate_approvals": project.delegate_approvals,
+        "manager_allowed": project.manager_allowed,
         "tags": list(project.tags),
         "delegate_approvals_effective": daemon.delegates_approvals(project.id),
         "mode": project.mode,
@@ -519,6 +523,17 @@ def create_app(
                         content={
                             "detail": "The manager credential is held to the approve tier and "
                             "cannot reach this route."
+                        },
+                    )
+                in_project = _PROJECT_PATH.match(path)
+                if in_project and not daemon.manager_may_reach(in_project.group(1)):
+                    _LOG.warning(
+                        "manager token refused: %s %s (not on its list)", request.method, path
+                    )
+                    return JSONResponse(
+                        status_code=403,
+                        content={
+                            "detail": "The owner has not put this project on the manager's list."
                         },
                     )
                 request.state.caller = ("manager", Tier.APPROVE.label)
@@ -1108,10 +1123,11 @@ def create_app(
         }
 
     @app.get("/api/projects")
-    async def list_projects() -> dict[str, Any]:
-        return {
-            "projects": [_project_json(daemon, p.id, summary=True) for p in daemon.projects.list()]
-        }
+    async def list_projects(request: Request) -> dict[str, Any]:
+        everyone = daemon.projects.list()
+        if request.state.caller[0] == "manager":
+            everyone = [p for p in everyone if p.manager_allowed]
+        return {"projects": [_project_json(daemon, p.id, summary=True) for p in everyone]}
 
     @app.post("/api/projects", status_code=201)
     async def register_project(request: Request) -> dict[str, Any]:
@@ -1327,6 +1343,19 @@ def create_app(
                 project_id, body["delegate_approvals"]
             )
             daemon.append_session_event(project, DelegateApprovalsSet(project.delegate_approvals))
+            return _project_json(daemon, project_id)
+        except ProjectNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.patch("/api/projects/{project_id}/manager-allowed")
+    async def update_manager_allowed(project_id: str, request: Request) -> dict[str, Any]:
+        """Put this project on the manager credential's list, or take it off (CUT-255). The
+        manager cannot reach this route: only the owner and an Admin device can."""
+        body = await _json_body(request)
+        if not isinstance(body.get("allowed"), bool):
+            raise HTTPException(400, "'allowed' must be true or false")
+        try:
+            daemon.projects.update_manager_allowed(project_id, body["allowed"])
             return _project_json(daemon, project_id)
         except ProjectNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
@@ -1930,8 +1959,11 @@ def create_app(
         return {"status": "sent"}
 
     @app.get("/api/requests")
-    async def list_requests() -> dict[str, Any]:
-        return {"requests": [_pending_json(daemon, p) for p in daemon.requests.pending()]}
+    async def list_requests(request: Request) -> dict[str, Any]:
+        pending = daemon.requests.pending()
+        if request.state.caller[0] == "manager":
+            pending = [p for p in pending if daemon.manager_may_reach(p.project_id)]
+        return {"requests": [_pending_json(daemon, p) for p in pending]}
 
     @app.get("/api/projects/{project_id}/requests")
     async def list_project_requests(project_id: str) -> dict[str, Any]:

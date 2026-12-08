@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS projects (
     terminal_command TEXT,
     worktree_per_goal INTEGER NOT NULL DEFAULT 0,
     delegate_approvals INTEGER,
+    manager_allowed INTEGER NOT NULL DEFAULT 1,
     tags_json TEXT,
     decision_wait_minutes INTEGER,
     worker_id TEXT,
@@ -140,6 +141,12 @@ _ADD_WORKTREE_COLUMN = (
 
 #: `delegate_approvals` was added for CUT-259: `NULL` follows the daemon, 1 and 0 override.
 _ADD_DELEGATE_APPROVALS_COLUMN = "ALTER TABLE projects ADD COLUMN delegate_approvals INTEGER"
+
+#: `manager_allowed` was added for CUT-255: whether the manager credential may act on this project.
+#: Every existing row stays reachable.
+_ADD_MANAGER_ALLOWED_COLUMN = (
+    "ALTER TABLE projects ADD COLUMN manager_allowed INTEGER NOT NULL DEFAULT 1"
+)
 
 #: `tags_json` was added for CUT-191 -- free-form labels a person groups and filters projects by (a
 #: JSON list). `NULL` is no tags, so an existing row is unchanged.
@@ -275,6 +282,8 @@ class Project:
     #: Wake the manager for this project's permission requests (ADR-0053). ``None`` follows
     #: ``CUTTLEFISH_DELEGATE_APPROVALS``; ``True``/``False`` override it for this project.
     delegate_approvals: bool | None = None
+    #: Whether the manager credential may read, steer or answer for this project (CUT-255).
+    manager_allowed: bool = True
     #: Free-form labels to group and filter projects by (CUT-191), such as `client:acme`.
     tags: tuple[str, ...] = ()
     #: How long a builder's decision waits before its recommended option is taken for the
@@ -439,6 +448,7 @@ def _row_to_project(row: sqlite3.Row) -> Project:
         delegate_approvals=None
         if row["delegate_approvals"] is None
         else bool(row["delegate_approvals"]),
+        manager_allowed=bool(row["manager_allowed"]),
         tags=tuple(json.loads(row["tags_json"])) if row["tags_json"] else (),
         decision_wait_minutes=row["decision_wait_minutes"],
         worker_id=row["worker_id"],
@@ -484,6 +494,8 @@ class ProjectStore:
             self._conn.execute(_ADD_WORKTREE_COLUMN)
         if "delegate_approvals" not in columns:
             self._conn.execute(_ADD_DELEGATE_APPROVALS_COLUMN)
+        if "manager_allowed" not in columns:
+            self._conn.execute(_ADD_MANAGER_ALLOWED_COLUMN)
         if "tags_json" not in columns:
             self._conn.execute(_ADD_TAGS_COLUMN)
         if "decision_wait_minutes" not in columns:
@@ -747,6 +759,15 @@ class ProjectStore:
         self._conn.execute(
             "UPDATE projects SET delegate_approvals = ? WHERE id = ?",
             (None if value is None else int(value), project_id),
+        )
+        self._conn.commit()
+        return self.get(project_id)
+
+    def update_manager_allowed(self, project_id: str, allowed: bool) -> Project:
+        """Let the manager credential act on this project, or not (CUT-255)."""
+        self.get(project_id)  # raises ProjectNotFoundError if unknown
+        self._conn.execute(
+            "UPDATE projects SET manager_allowed = ? WHERE id = ?", (int(allowed), project_id)
         )
         self._conn.commit()
         return self.get(project_id)

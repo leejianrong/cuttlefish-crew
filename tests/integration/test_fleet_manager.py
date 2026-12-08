@@ -187,6 +187,41 @@ async def test_the_manager_may_not_answer_its_own_sessions_project(rig: Rig) -> 
     assert (await rig.owner.post(rig.answer_path(request_id), json={"answer": "deny"})).is_success
 
 
+async def test_a_project_off_the_managers_list_is_out_of_its_reach_and_only_the_owner_edits_it(
+    rig: Rig,
+) -> None:
+    """CUT-255: a manager token cannot answer, steer, decide, read or even list a project the
+    owner took off its list, and it cannot edit the list; the owner still can."""
+    request_id = rig.ask()
+    path = f"/api/projects/{rig.project_id}/manager-allowed"
+    assert (await rig.manager.get(f"/api/projects/{rig.project_id}")).is_success  # on the list
+
+    assert (await rig.manager.patch(path, json={"allowed": False})).status_code == 403
+    off = await rig.owner.patch(path, json={"allowed": False})
+    assert off.json()["manager_allowed"] is False
+
+    answer = await rig.manager.post(rig.answer_path(request_id), json={"answer": "deny"})
+    assert answer.status_code == 403 and "list" in answer.json()["detail"]
+    steer = await rig.manager.post(
+        f"/api/projects/{rig.project_id}/steer", json={"role": "builder", "text": "go"}
+    )
+    assert steer.status_code == 403
+    assert (await _decide(rig)).status_code == 403
+    assert (await rig.manager.get(f"/api/projects/{rig.project_id}")).status_code == 403
+    assert rig.project_id not in [
+        p["id"] for p in (await rig.manager.get("/api/projects")).json()["projects"]
+    ]
+    assert (await rig.manager.get("/api/requests")).json()["requests"] == []
+    assert rig.resolved() == []  # nothing was answered
+
+    # The person still sees and answers it, and a bad body is a 400, not a silent change.
+    assert (await rig.owner.get("/api/requests")).json()["requests"]
+    assert (await rig.owner.patch(path, json={"allowed": "no"})).status_code == 400
+    back = await rig.owner.patch(path, json={"allowed": True})
+    assert back.json()["manager_allowed"] is True
+    assert (await rig.manager.post(rig.answer_path(request_id), json={"answer": "deny"})).is_success
+
+
 # -- decisions ----------------------------------------------------------------------------------
 
 

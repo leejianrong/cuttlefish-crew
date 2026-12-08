@@ -128,6 +128,7 @@ ROUTE_TIERS: dict[tuple[str, str], Tier | None] = {
     ("PATCH", "/api/projects/{project_id}/environment"): Tier.ADMIN,
     ("PATCH", "/api/projects/{project_id}/decision-wait"): Tier.ADMIN,
     ("PATCH", "/api/projects/{project_id}/delegate-approvals"): Tier.ADMIN,
+    ("PATCH", "/api/projects/{project_id}/manager-allowed"): Tier.ADMIN,
     ("PATCH", "/api/projects/{project_id}/limits"): Tier.ADMIN,
     ("PATCH", "/api/projects/{project_id}/mode"): Tier.ADMIN,
     ("PATCH", "/api/projects/{project_id}/presets"): Tier.ADMIN,
