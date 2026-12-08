@@ -1614,6 +1614,27 @@ def create_app(
         except ProjectNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
 
+    @app.get("/api/projects/{project_id}/agent-sessions")
+    async def past_agent_sessions(project_id: str) -> dict[str, Any]:
+        """The project's earlier agent conversations, newest first, from the journal (CUT-295)."""
+        try:
+            return {"sessions": await daemon.past_sessions(project_id)}
+        except ProjectNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.post("/api/projects/{project_id}/agent-session/resume")
+    async def resume_agent_session(project_id: str, request: Request) -> dict[str, Any]:
+        body = await _json_body(request)
+        session_id = body.get("session_id")
+        if not isinstance(session_id, str) or not session_id:
+            raise HTTPException(400, "'session_id' is required")
+        try:
+            return (await daemon.resume_agent_session(project_id, session_id)).to_json()
+        except ProjectNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (FleetError, ConfigError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
     @app.post("/api/projects/{project_id}/agent-session/start")
     async def start_agent_session(project_id: str, request: Request) -> dict[str, Any]:
         body = await _json_body(request)

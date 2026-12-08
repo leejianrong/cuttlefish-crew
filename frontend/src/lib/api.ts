@@ -532,6 +532,18 @@ export interface AgentSession {
   asks?: "needs-you" | "auto" | "terminal" | "none";
 }
 
+/** One earlier conversation of a project's builder, read from the journal (CUT-295). */
+export interface PastSession {
+  session_id: string;
+  backend: string;
+  first_at: string;
+  last_at: string;
+  /** The conversation the builder is in now. */
+  current: boolean;
+  /** Only Claude Code's can be picked up again, and not the one already running. */
+  resumable: boolean;
+}
+
 /** The goal last given to a project's builder (CUT-171). */
 export interface Goal {
   text: string;
@@ -860,6 +872,17 @@ export class FleetClient {
 
   getAgentSession(id: string): Promise<AgentSession> {
     return this.request(`/api/projects/${id}/agent-session`);
+  }
+
+  listPastSessions(id: string): Promise<{ sessions: PastSession[] }> {
+    return this.request(`/api/projects/${id}/agent-sessions`);
+  }
+
+  resumeAgentSession(id: string, sessionId: string): Promise<AgentSession> {
+    return this.request(`/api/projects/${id}/agent-session/resume`, {
+      method: "POST",
+      body: JSON.stringify({ session_id: sessionId }),
+    });
   }
 
   startAgentSession(id: string, backend?: string): Promise<AgentSession> {

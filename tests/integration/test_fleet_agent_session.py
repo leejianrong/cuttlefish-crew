@@ -736,37 +736,37 @@ def test_a_goal_worktree_gets_only_what_the_project_lists(rig: Rig) -> None:
     (rig.root / ".env").write_text("KEY=real")
     (rig.bin / "claude").write_text(f"#!/bin/sh\npwd >> {rig.log}\nexec sleep 300\n")
     project = rig.store.register(name="alpha", root=str(rig.root))
-    client = _client(rig.daemon())
-    path = f"/api/projects/{project.id}"
-    client.patch(f"{path}/worktree-per-goal", json={"worktree_per_goal": True})
+    with _client(rig.daemon()) as client:
+        path = f"/api/projects/{project.id}"
+        client.patch(f"{path}/worktree-per-goal", json={"worktree_per_goal": True})
 
-    first = client.post(f"{path}/goal", json={"text": "One", "backend": "claude-code"}).json()
-    assert "shared" not in first["goal"]  # nothing listed: nothing shared
-    assert not (Path(first["goal"]["worktree"]) / "node_modules").exists()
-    client.post(f"{path}/agent-session/stop")
+        first = client.post(f"{path}/goal", json={"text": "One", "backend": "claude-code"}).json()
+        assert "shared" not in first["goal"]  # nothing listed: nothing shared
+        assert not (Path(first["goal"]["worktree"]) / "node_modules").exists()
+        client.post(f"{path}/agent-session/stop")
 
-    for bad in (
-        {"files": [".env"]},
-        {"dirs": ["../x"]},
-        {"dirs": ["/etc"]},
-        {"dirs": "node_modules"},
-    ):
-        assert client.patch(f"{path}/worktree-share", json=bad).status_code == 400
-    ok = client.patch(
-        f"{path}/worktree-share", json={"dirs": ["node_modules"], "files": ["local.json"]}
-    )
-    assert ok.json()["worktree_share"] == {"dirs": ["node_modules"], "files": ["local.json"]}
+        for bad in (
+            {"files": [".env"]},
+            {"dirs": ["../x"]},
+            {"dirs": ["/etc"]},
+            {"dirs": "node_modules"},
+        ):
+            assert client.patch(f"{path}/worktree-share", json=bad).status_code == 400
+        ok = client.patch(
+            f"{path}/worktree-share", json={"dirs": ["node_modules"], "files": ["local.json"]}
+        )
+        assert ok.json()["worktree_share"] == {"dirs": ["node_modules"], "files": ["local.json"]}
 
-    second = client.post(f"{path}/goal", json={"text": "Two", "backend": "claude-code"}).json()
-    tree = Path(second["goal"]["worktree"])
-    assert second["goal"]["shared"] == {
-        "linked": ["node_modules"],
-        "copied": ["local.json"],
-        "skipped": [],
-    }
-    assert (tree / "node_modules").is_symlink() and (tree / "local.json").read_text() == "{}"
-    assert not (tree / ".env").exists()
-    assert _out(tree, "status", "--porcelain") == ""
+        second = client.post(f"{path}/goal", json={"text": "Two", "backend": "claude-code"}).json()
+        tree = Path(second["goal"]["worktree"])
+        assert second["goal"]["shared"] == {
+            "linked": ["node_modules"],
+            "copied": ["local.json"],
+            "skipped": [],
+        }
+        assert (tree / "node_modules").is_symlink() and (tree / "local.json").read_text() == "{}"
+        assert not (tree / ".env").exists()
+        assert _out(tree, "status", "--porcelain") == ""
 
 
 def test_a_worktree_goal_in_a_folder_that_is_not_a_repository_is_refused(rig: Rig) -> None:
@@ -865,3 +865,36 @@ def test_an_auto_project_runs_every_goal_in_a_worktree_without_opting_in(rig: Ri
     ).json()["goal"]
     assert goal["branch"].startswith("cuttlefish/tidy-up-")
     assert rig.launches()[-1] == str(Path(goal["worktree"]).resolve())
+
+
+def test_earlier_sessions_are_listed_from_the_journal_and_one_can_be_resumed(rig: Rig) -> None:
+    """CUT-295: each launch is journaled with its conversation id; the list is read back from the
+    journal, a running builder refuses a resume, and a stopped one relaunches into the old id."""
+    project = rig.store.register(name="alpha", root=str(rig.root), backend="claude-code")
+    with _client(rig.daemon()) as client:
+        base = f"/api/projects/{project.id}"
+
+        first = client.post(f"{base}/agent-session/start", json={}).json()["session_id"]
+        client.post(f"{base}/agent-session/stop")
+        (rig.root / ".cuttlefish" / "agent-session.json").unlink()  # a conversation of its own
+        second = client.post(f"{base}/agent-session/start", json={}).json()["session_id"]
+        assert first != second
+
+        rows = client.get(f"{base}/agent-sessions").json()["sessions"]
+        assert [r["session_id"] for r in rows] == [second, first]
+        assert [(r["current"], r["resumable"]) for r in rows] == [(True, False), (False, True)]
+
+        running = client.post(f"{base}/agent-session/resume", json={"session_id": first})
+        assert running.status_code == 409 and "stop it" in running.json()["detail"]
+        client.post(f"{base}/agent-session/stop")
+        assert (
+            client.post(f"{base}/agent-session/resume", json={"session_id": "nope"}).status_code
+            == 409
+        )
+        assert client.post(f"{base}/agent-session/resume", json={}).status_code == 400
+
+        resumed = client.post(f"{base}/agent-session/resume", json={"session_id": first}).json()
+        assert resumed["session_id"] == first and resumed["state"] == "running"
+        assert f"--resume {first}" in rig.launches()[-1]
+        now = client.get(f"{base}/agent-sessions").json()["sessions"]
+        assert [r["current"] for r in now if r["session_id"] == first] == [True]

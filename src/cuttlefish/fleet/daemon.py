@@ -60,6 +60,7 @@ from cuttlefish.delegate import codex_live
 from cuttlefish.delegate.codex_app_server import read_rate_limits
 from cuttlefish.delegate.presets import DEFAULT_PRESETS
 from cuttlefish.episodic.events import (
+    AgentSessionLaunched,
     AutopilotUpdated,
     DelegationStarted,
     EnvironmentPrepared,
@@ -146,6 +147,7 @@ from cuttlefish.sessions.manager import (
     claude_model_args,
     goal_work_dir,
     read_goal,
+    resume_target,
     write_goal,
 )
 from cuttlefish.sessions.manager import wanted as session_wanted
@@ -1072,9 +1074,54 @@ class FleetDaemon:
             )
         except SessionError as exc:
             raise FleetError(str(exc)) from exc
+        if info.last_action in ("started", "relaunched") and info.session_id:
+            self.append_session_event(
+                project, AgentSessionLaunched(info.session_id, chosen, info.last_action)
+            )
         if chosen == "claude-code" and cwd and info.last_action in ("started", "relaunched"):
             self._accept_worktree_trust(project, cwd)
         return info
+
+    async def past_sessions(self, project_id: str) -> list[dict[str, object]]:
+        """The project's earlier agent conversations, newest first, read from the journal alone
+        (CUT-295, ADR-0004). Only Claude Code's can be resumed: it is the one that gives each
+        conversation an id of its own."""
+        project = self._projects.get(project_id)
+        current = (await self.agent_session(project_id)).session_id
+        found: dict[str, dict[str, object]] = {}
+        for event in self._session_events(project):
+            if isinstance(event.payload, AgentSessionLaunched):
+                launched = event.payload
+                found.setdefault(
+                    launched.session_id,
+                    {
+                        "session_id": launched.session_id,
+                        "backend": launched.backend,
+                        "first_at": event.ts.isoformat(),
+                    },
+                )["last_at"] = event.ts.isoformat()
+        rows = sorted(found.values(), key=lambda row: str(row["last_at"]), reverse=True)
+        return [
+            {
+                **row,
+                "current": row["session_id"] == current,
+                "resumable": row["backend"] == "claude-code" and row["session_id"] != current,
+            }
+            for row in rows
+        ]
+
+    async def resume_agent_session(self, project_id: str, session_id: str) -> SessionInfo:
+        """Relaunch the builder into an earlier Claude Code conversation. Refused while a session
+        is running (it would be killed with its work), for an id the journal does not hold, and for
+        a backend that cannot resume a particular one."""
+        if (await self.agent_session(project_id)).state == "running":
+            raise FleetError("the builder is running; stop it before resuming an earlier session")
+        known = {str(row["session_id"]): row for row in await self.past_sessions(project_id)}
+        if session_id not in known or known[session_id]["backend"] != "claude-code":
+            raise FleetError("that is not an earlier Claude Code session of this project")
+        project = self._projects.get(project_id)
+        await asyncio.to_thread(resume_target, project.root, session_id)
+        return await self.start_agent_session(project_id, "claude-code")
 
     def _accept_worktree_trust(self, project: Project, folder: str) -> None:
         """Answer Claude Code's trust dialog for a goal worktree we made (CUT-182), off the request:
