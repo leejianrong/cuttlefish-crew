@@ -298,3 +298,38 @@ def test_the_lists_and_the_permissions_notes_say_whether_the_broker_is_on(
     assert "held by cuttlefish" in notes()["claude-code"]
     assert "can see the API key" not in notes()["claude-code"]
     assert "{key}" not in "".join(notes().values())
+
+
+async def test_fifteen_projects_started_together_each_see_only_their_own_secrets(
+    tmp_path: Path, key: str, monkeypatch: pytest.MonkeyPatch, _reset_runtime: None
+) -> None:
+    """CUT-331, short form: 15 teams at once, one fake agent each; no env name or journal byte
+    crosses a project boundary."""
+    log = _fake_kopicode(tmp_path, monkeypatch)
+    daemon = FleetDaemon(ProjectStore.open(tmp_path / "projects.db"), secrets_db=tmp_path / "s.db")
+    ids: dict[str, str] = {}
+    for n in range(15):
+        (tmp_path / f"p{n}").mkdir()
+        project = daemon.projects.register(name=f"p{n}", root=str(tmp_path / f"p{n}"))
+        ids[str(tmp_path / f"p{n}")] = project.id
+        daemon.set_secret(project.id, f"P{n}_TOKEN", f"canary_value_for_project_{n:02d}_xyz")
+    daemon.set_secret(None, "SHARED_TOKEN", "canary_value_shared_xyz")
+
+    for pid in ids.values():
+        await daemon.start(pid, [{"name": "builder", "text": "go"}])
+    for _ in range(1200):
+        if not any(daemon.is_running(pid) for pid in ids.values()):
+            break
+        await asyncio.sleep(0.05)
+    seen = {
+        m["child_env"]["cwd"]: m["child_env"]["names"]
+        for m in (json.loads(line) for line in log.read_text().splitlines() if line.strip())
+        if "child_env" in m
+    }
+    assert len(seen) == 15
+    for root, names in seen.items():
+        n = int(Path(root).name.removeprefix("p"))
+        mine = {name for name in names if name.endswith("_TOKEN") and name != "SHARED_TOKEN"}
+        assert mine == {f"P{n}_TOKEN"} and "SHARED_TOKEN" in names
+        journal = (Path(root) / ".cuttlefish" / "episodic.db").read_bytes()
+        assert b"canary_value" not in journal
