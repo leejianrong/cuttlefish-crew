@@ -494,6 +494,11 @@
             </details>
           {/if}
 
+          {#if draft.persona.trim() === ""}
+            <p class="body-small muted" data-testid="empty-prompt-note">
+              This prompt is empty, so {selected.name} gets only the task you give it.
+            </p>
+          {/if}
           <label class="field prompt">
             <span class="field-label">Prompt</span>
             <textarea

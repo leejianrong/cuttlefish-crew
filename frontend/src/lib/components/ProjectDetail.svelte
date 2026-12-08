@@ -521,6 +521,7 @@
             {/each}
             <div class="approval">
               <button
+                id="approval-switch"
                 type="button"
                 class="switch"
                 role="switch"
@@ -528,12 +529,12 @@
                 aria-labelledby="approval-label"
                 onclick={() => (requireApproval = !requireApproval)}
               ></button>
-              <span class="approval-text">
+              <label class="approval-text" for="approval-switch">
                 <span id="approval-label" class="title-small">Approve each round before it ends</span>
                 <span class="body-small muted">
                   Every role pauses at the end of a round until you approve or reject it.
                 </span>
-              </span>
+              </label>
             </div>
             {#if confirmingInstall}
               <PrepareConfirm
