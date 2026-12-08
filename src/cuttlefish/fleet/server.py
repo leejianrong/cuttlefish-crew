@@ -1504,7 +1504,7 @@ def create_app(
             raise HTTPException(
                 409, "this project has a compose stack on a worker; stop the stack first"
             )
-        if not daemon.projects.deregister(project_id):
+        if not await daemon.deregister_project(project_id):
             raise HTTPException(404, f"project {project_id!r} not found")
 
     @app.post("/api/projects/{project_id}/start")
