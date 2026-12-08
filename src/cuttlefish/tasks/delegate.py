@@ -42,6 +42,7 @@ from cuttlefish.broker import BrokerRoute, Lease
 from cuttlefish.delegate import conversations
 from cuttlefish.delegate.presets import read_only_allow, resolve_allow
 from cuttlefish.permissions import READ_ONLY
+from cuttlefish.secrets.files import FILE_SUFFIX, materialized
 from cuttlefish.secrets.store import DEFAULT_PROJECT
 
 _LOG = logging.getLogger(__name__)
@@ -156,15 +157,21 @@ async def delegate_to_agent_backend(
             resolved_secrets = {k: v for k, v in resolved_secrets.items() if k != route.key_env}
             mode_kwargs["lease"] = lease
     present.install(workdir or root)  # ADR-0056: the file AGENT_NOTE points at
+    if runtime_.sandbox_provider is not None and any(
+        name.endswith(FILE_SUFFIX) for name in resolved_secrets
+    ):
+        # A path on this machine means nothing inside a sandbox, so fail closed (CUT-324).
+        raise ValueError(f"a {FILE_SUFFIX} secret cannot be delivered to a sandboxed agent")
     try:
-        outcome = await backend.delegate(
-            task_text=f"{AGENT_NOTE}\n\n{task_text}",
-            root=workdir or root,
-            allow=effective_allow,
-            secrets=resolved_secrets,
-            sandbox_provider=runtime_.sandbox_provider,
-            **mode_kwargs,
-        )
+        with materialized(resolved_secrets) as agent_secrets:
+            outcome = await backend.delegate(
+                task_text=f"{AGENT_NOTE}\n\n{task_text}",
+                root=workdir or root,
+                allow=effective_allow,
+                secrets=agent_secrets,
+                sandbox_provider=runtime_.sandbox_provider,
+                **mode_kwargs,
+            )
     finally:
         if lease is not None and runtime_.broker is not None:
             runtime_.broker.revoke(lease)

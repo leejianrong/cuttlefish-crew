@@ -80,7 +80,7 @@ Manage the project-scoped, encrypted-at-rest secrets store.
 | Subcommand | What it does |
 |---|---|
 | `generate-key` | Print a fresh `CUTTLEFISH_SECRETS_KEY`. |
-| `set --project NAME KEY` | Set a secret's value (prompted, or piped via stdin). Each set is a new version. |
+| `set --project NAME KEY` | Set a secret's value (prompted, or piped via stdin, all of it, so a multi-line value keeps its lines). Each set is a new version. |
 | `get --project NAME KEY` | Print a secret's value. |
 | `delete --project NAME KEY` | Delete a secret and every version of it. |
 | `list --project NAME` | List a scope's secret names — never values. |
@@ -95,6 +95,12 @@ Manage the project-scoped, encrypted-at-rest secrets store.
 for example `prod`). A project's environment falls back to its `default`, then to the shared scope's, so a prod run needs
 only the names that differ. See [ADR-0058](https://github.com/leejianrong/cuttlefish-crew/blob/main/docs/adr/0058-secrets-v2-environments-versions-and-bound-ciphertext.md).
 The audit chain cannot show that its newest lines were deleted; keep a copy of the last hash to catch that.
+
+**A secret whose name ends in `_FILE` is a file.** `DEPLOY_KEY_FILE` keeps the PEM text in the store; the agent gets
+`DEPLOY_KEY_FILE=/tmp/cuttlefish-secrets-<pid>-xxxx/DEPLOY_KEY_FILE`, a 0600 file in a 0700 folder with a final newline.
+The folder is removed when the round ends, however it ends. A process that was killed cannot clean up, so the next round
+removes any folder whose process is gone. A sandboxed agent cannot see a path on this machine, so a `_FILE` secret
+fails the round there instead of being sent as text.
 
 These read and write `.cuttlefish/secrets.db` in the current folder. The dashboard's secrets live in one central file,
 `~/.cuttlefish/secrets.db`, so a shared secret really is shared (see [Secrets in the dashboard](#secrets-in-the-dashboard)).

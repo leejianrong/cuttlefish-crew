@@ -47,3 +47,30 @@ def test_an_unknown_only_name_runs_nothing(tmp_path: Path) -> None:
     SecretsStore.open(tmp_path / ".cuttlefish" / "secrets.db", key=key).close()
     result = _run(tmp_path, key, "--only", "NOPE", "--", "sh", "-c", "echo ran")
     assert result.returncode != 0 and "ran" not in result.stdout
+
+
+def test_a_piped_multi_line_value_keeps_every_line(tmp_path: Path) -> None:
+    key = generate_key()
+    pem = "-----BEGIN KEY-----\nAAAABBBB\n-----END KEY-----"
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from cuttlefish.cli import main; raise SystemExit(main(sys.argv[1:]))",
+            "secrets",
+            "set",
+            "--project",
+            "p",
+            "DEPLOY_KEY_FILE",
+        ],
+        cwd=tmp_path,
+        env={"PATH": "/usr/bin:/bin", "CUTTLEFISH_SECRETS_KEY": key, "HOME": str(tmp_path)},
+        input=pem + "\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    store = SecretsStore.open(tmp_path / ".cuttlefish" / "secrets.db", key=key)
+    assert store.get("p", "DEPLOY_KEY_FILE") == pem
+    store.close()
