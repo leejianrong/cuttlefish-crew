@@ -382,8 +382,21 @@ class SecretsStore:
         found = {row[0] for row in cursor} | {DEFAULT_ENVIRONMENT}
         return [DEFAULT_ENVIRONMENT, *sorted(found - {DEFAULT_ENVIRONMENT})]
 
+    def visible_names(self, project: str, environment: str = DEFAULT_ENVIRONMENT) -> list[str]:
+        """Every name `resolve` could return for `project` in `environment`, never values."""
+        found: set[str] = set()
+        for scope in (project, SHARED_SCOPE):
+            for env in (environment, DEFAULT_ENVIRONMENT):
+                found.update(self.list_names(scope, env))
+        return sorted(found)
+
     def resolve(
-        self, project: str, names: Sequence[str], environment: str = DEFAULT_ENVIRONMENT
+        self,
+        project: str,
+        names: Sequence[str],
+        environment: str = DEFAULT_ENVIRONMENT,
+        *,
+        actor: str | None = None,
     ) -> dict[str, str]:
         """`name -> value` for every one of `names` found, looking in order at the project's
         `environment`, the project's default, the shared `environment`, the shared default. A name
@@ -399,7 +412,7 @@ class SecretsStore:
                 value = self._read(scope, name, env)
                 if value is not None:
                     resolved[name] = value
-                    self._audit("resolve", scope, env, name, f"agent:{project}")
+                    self._audit("resolve", scope, env, name, actor or f"agent:{project}")
                     break
         self._conn.commit()
         return resolved
