@@ -297,6 +297,8 @@ export interface ProjectSummary {
   manager_budget?: ManagerBudget;
   /** CUT-259: wake the manager for this project's requests; null follows the daemon's setting. */
   delegate_approvals?: boolean | null;
+  /** CUT-255: whether the manager credential may read, steer and answer for this project. */
+  manager_allowed?: boolean;
   /** CUT-185: minutes a builder's decision waits before its recommended option is taken; null never. */
   decision_wait_minutes?: number | null;
   /** What actually applies: the project's own choice, else the daemon's. */
@@ -945,6 +947,14 @@ export class FleetClient {
     return this.request(`/api/projects/${id}/delegate-approvals`, {
       method: "PATCH",
       body: JSON.stringify({ delegate_approvals: value }),
+    });
+  }
+
+  /** CUT-255: put the project on the manager credential's list, or take it off. */
+  setManagerAllowed(id: string, allowed: boolean): Promise<ProjectSummary> {
+    return this.request(`/api/projects/${id}/manager-allowed`, {
+      method: "PATCH",
+      body: JSON.stringify({ allowed }),
     });
   }
 

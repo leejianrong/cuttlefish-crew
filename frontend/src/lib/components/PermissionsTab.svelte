@@ -53,6 +53,8 @@
   let saved = $state(false);
   let delegateBusy = $state(false);
   let delegateError = $state<string | null>(null);
+  let reachBusy = $state(false);
+  let reachError = $state<string | null>(null);
   const delegateChoices: { value: boolean | null; label: string }[] = [
     { value: null, label: "Follow the daemon" },
     { value: true, label: "On" },
@@ -83,6 +85,20 @@
       waitError = error instanceof Error ? error.message : "That didn't work.";
     } finally {
       waitBusy = false;
+    }
+  }
+
+  async function setReach(allowed: boolean) {
+    if (reachBusy || allowed === (project.manager_allowed !== false)) return;
+    reachBusy = true;
+    reachError = null;
+    try {
+      await client.setManagerAllowed(project.id, allowed);
+      await onChanged();
+    } catch (error) {
+      reachError = error instanceof Error ? error.message : "That didn't work.";
+    } finally {
+      reachBusy = false;
     }
   }
 
@@ -316,6 +332,33 @@
         {/each}
       </div>
       {#if delegateError}<p class="error" role="alert">{delegateError}</p>{/if}
+
+      <h3 class="title-small" id="reach-heading">Manager's reach</h3>
+      <p class="body-small muted" data-testid="manager-reach">
+        The manager's credential can read, steer and answer for this project only while it is on its
+        list. Off the list it cannot see this project at all. Only you can change this. Now: {project.manager_allowed ===
+        false
+          ? "off the list"
+          : "on the list"}.
+      </p>
+      <div class="delegate" role="radiogroup" aria-labelledby="reach-heading" use:radiogroup>
+        {#each [{ value: true, label: "On the list" }, { value: false, label: "Off the list" }] as choice (choice.label)}
+          <button
+            type="button"
+            role="radio"
+            class="btn sm"
+            class:btn-tonal={(project.manager_allowed !== false) === choice.value}
+            class:btn-outlined={(project.manager_allowed !== false) !== choice.value}
+            aria-checked={(project.manager_allowed !== false) === choice.value}
+            tabindex={(project.manager_allowed !== false) === choice.value ? 0 : -1}
+            disabled={reachBusy}
+            onclick={() => setReach(choice.value)}
+          >
+            {choice.label}
+          </button>
+        {/each}
+      </div>
+      {#if reachError}<p class="error" role="alert">{reachError}</p>{/if}
     </section>
 
     <section class="card panel" aria-labelledby="wait-heading">

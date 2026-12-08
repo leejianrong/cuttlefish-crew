@@ -1511,9 +1511,20 @@ class FleetDaemon:
             logger.info("manager not woken for approvals: %s", exc)
 
     def check_manager_may_touch(self, project_id: str) -> None:
-        """Refuse the manager credential a project that hosts the manager's own session."""
+        """Refuse the manager credential a project that hosts the manager's own session, and one
+        the owner has taken off its list (CUT-255)."""
         if project_id == self.manager_project:
             raise ManagerNotAllowedError("the manager may not act on its own session's project")
+        if not self.manager_may_reach(project_id):
+            raise ManagerNotAllowedError("the owner has not put this project on the manager's list")
+
+    def manager_may_reach(self, project_id: str) -> bool:
+        """Whether the owner's list for the manager credential includes this project. A project
+        that does not exist is left to its own 404."""
+        try:
+            return self._projects.get(project_id).manager_allowed
+        except ProjectNotFoundError:
+            return True
 
     def raise_decision(
         self,

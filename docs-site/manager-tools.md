@@ -56,6 +56,11 @@ devices, the terminal, or starting and stopping a team, is a 403. It cannot pick
 `CUTTLEFISH_MANAGER_PROJECT` to a project id stops the credential answering or steering in that project, which is meant
 for the project that hosts the manager's own session.
 
+You can also take any project off the manager's list: **Settings → Permissions → Manager's reach → Off the list**
+(`PATCH /api/projects/{id}/manager-allowed`, Admin tier, so the manager cannot change it). Off the list, the
+credential gets a 403 for that project's routes (read, steer, answer, decide), and the project is missing from its
+project list and attention queue. New and existing projects start on the list. You still see and answer everything.
+
 ## Delegating approvals
 
 Set `CUTTLEFISH_DELEGATE_APPROVALS=1` on the daemon (off by default) and a permission request raised in any project wakes the
