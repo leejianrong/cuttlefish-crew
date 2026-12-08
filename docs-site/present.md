@@ -50,6 +50,9 @@ node shapes) shows as code, so draw those as an SVG file instead. See ADR-0056.
 | demo | `demo/<slug>.html` |
 | dashboard | `dashboard/<slug>.html` |
 
+A wireframe can have several screens: each is a `<section class="screen" id="name">`, and a box with `data-to="name"`
+moves to that screen when clicked, so a flow can be walked through. The shipped example does this in a few lines.
+
 An HTML file must be self-contained: inline CSS and JavaScript, no network and no files from outside. It runs in a
 frame with no access to the dashboard, so a `fetch` or a look at `window.parent` fails. See ADR-0056 and ADR-0036.
 
