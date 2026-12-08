@@ -346,8 +346,9 @@
 
   {#if kind === "shell"}
     <p class="body-small muted shell-note">
-      A plain shell in the project folder. It has the same filtered environment as the agents and no
-      project secrets, and it needs no agent session. It keeps running when you close the tab.
+      Your login shell in the project folder, so your profile and sudo work. It starts from the
+      agents' filtered environment with no project secrets, and needs no agent session. It keeps
+      running when you close the tab.
     </p>
   {/if}
 

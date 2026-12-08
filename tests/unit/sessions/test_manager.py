@@ -213,6 +213,14 @@ def test_the_shell_gets_the_filtered_environment_and_no_project_secret(
     assert "daemon-only" not in shown
 
 
+def test_the_shell_is_a_login_shell(rig: Rig) -> None:
+    name = rig.manager.ensure_shell("p1", str(rig.root))
+    # The needle must not appear in the typed line, or the echo of the command satisfies it.
+    _type_and_wait(
+        rig, name, "echo login=$(shopt -q login_shell && echo YES || echo NO)", "login=YES"
+    )
+
+
 def test_ensure_shell_again_reuses_it_and_a_stopped_shell_starts_fresh(rig: Rig) -> None:
     name = rig.manager.ensure_shell("p1", str(rig.root))
     _type_and_wait(rig, name, "SENTINEL=kept", "SENTINEL=kept")
