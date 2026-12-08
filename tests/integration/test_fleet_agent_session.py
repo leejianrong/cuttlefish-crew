@@ -865,3 +865,16 @@ def test_an_auto_project_runs_every_goal_in_a_worktree_without_opting_in(rig: Ri
     ).json()["goal"]
     assert goal["branch"].startswith("cuttlefish/tidy-up-")
     assert rig.launches()[-1] == str(Path(goal["worktree"]).resolve())
+
+
+def test_deleting_a_project_stops_its_agent_session_and_shell(rig: Rig) -> None:
+    project = rig.store.register(name="alpha", root=str(rig.root), backend="claude-code")
+    client = _client(rig.daemon())
+    client.post(f"/api/projects/{project.id}/agent-session/start", json={})
+    rig.daemon()._session_manager().ensure_shell(project.id, str(rig.root))
+    assert rig.tmux.has_session(session_name(project.id))
+    assert rig.tmux.has_session(shell_session_name(project.id))
+    assert client.delete(f"/api/projects/{project.id}").status_code == 204
+    assert not rig.tmux.has_session(session_name(project.id))
+    assert not rig.tmux.has_session(shell_session_name(project.id))
+    assert client.delete(f"/api/projects/{project.id}").status_code == 404

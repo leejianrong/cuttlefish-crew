@@ -1150,6 +1150,21 @@ class FleetDaemon:
         await self.autopilot.stop(project, "The builder's session was stopped.")
         return await asyncio.to_thread(self._session_manager().stop, project.id, project.root)
 
+    async def deregister_project(self, project_id: str) -> bool:
+        """Remove a project from the registry and stop what it left running: the agent session and
+        the shell, which nothing in the dashboard could reach afterwards (CUT-271). A session that
+        will not stop is logged and does not keep the project registered."""
+        try:
+            project = self._projects.get(project_id)
+        except ProjectNotFoundError:
+            return False
+        try:
+            await self.stop_agent_session(project.id)
+            await asyncio.to_thread(self._session_manager().stop_shell, project.id)
+        except Exception as exc:  # removal must not be blocked by a tmux that is not there
+            logger.warning("sessions for %s not stopped on delete: %s", project.name, exc)
+        return self._projects.deregister(project.id)
+
     async def reconcile_agent_sessions(
         self, skip: frozenset[str] = frozenset()
     ) -> list[tuple[str, SessionInfo | str]]:

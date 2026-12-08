@@ -46,8 +46,8 @@ never-allowed list (`sudo`, a forced push, a download piped into a shell) is den
 When the manager runs as a Claude Code session it is launched with `--strict-mcp-config`, so it sees only the
 `cuttlefish-manager` server and none of the connectors in your own Claude account. Its tools stay pre-approved.
 
-Deleting a project (`DELETE /api/projects/{id}`) removes its registry row only. It does not stop that project's tmux
-session; stop the agent first from the project page (CUT-271 tracks making delete do it).
+Deleting a project (`DELETE /api/projects/{id}`) stops its agent session and its shell, then removes its registry row.
+Its folder is not touched. A session that will not stop is logged and does not keep the project registered.
 
 ## What it cannot do
 
