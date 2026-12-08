@@ -154,7 +154,7 @@ def test_secrets_are_stored_as_a_blob_column_not_plain_text(tmp_path: Path) -> N
     store.close()
 
     conn = sqlite3.connect(db_path)
-    row = conn.execute("SELECT ciphertext FROM secrets").fetchone()
+    row = conn.execute("SELECT ciphertext FROM secret_versions").fetchone()
     conn.close()
     assert isinstance(row[0], bytes)
 
@@ -191,3 +191,76 @@ def test_layered_stores_read_the_first_that_has_a_name(tmp_path: Path) -> None:
         "HF_TOKEN": "only-in-folder",
     }
     layered.close()
+
+
+def test_each_set_adds_a_version_and_get_reads_the_newest(tmp_path: Path) -> None:
+    store = SecretsStore.open(tmp_path / "s.db", key=generate_key())
+    assert store.set("p", "TOKEN", "one") == 1
+    assert store.set("p", "TOKEN", "two") == 2
+    assert store.get("p", "TOKEN") == "two"
+    assert [v for v, _ in store.history("p", "TOKEN")] == [2, 1]
+
+
+def test_rollback_writes_the_old_value_as_a_new_version_and_keeps_the_rest(
+    tmp_path: Path,
+) -> None:
+    store = SecretsStore.open(tmp_path / "s.db", key=generate_key())
+    store.set("p", "TOKEN", "one")
+    store.set("p", "TOKEN", "two")
+    assert store.rollback("p", "TOKEN", 1) == 3
+    assert store.get("p", "TOKEN") == "one"
+    assert store.get_version("p", "TOKEN", 2) == "two"
+    with pytest.raises(KeyError):
+        store.rollback("p", "TOKEN", 9)
+
+
+def test_an_environment_holds_its_own_value_and_resolve_falls_back_to_default(
+    tmp_path: Path,
+) -> None:
+    store = SecretsStore.open(tmp_path / "s.db", key=generate_key())
+    store.set("p", "DB", "dev-db")
+    store.set("p", "DB", "prod-db", "prod")
+    store.set("p", "OTHER", "dev-other")
+    assert store.resolve("p", ["DB", "OTHER"], "prod") == {"DB": "prod-db", "OTHER": "dev-other"}
+    assert store.resolve("p", ["DB"]) == {"DB": "dev-db"}
+    assert store.environments("p") == ["default", "prod"]
+    assert store.list_names("p", "prod") == ["DB"]
+
+
+def test_a_bad_environment_name_is_refused(tmp_path: Path) -> None:
+    store = SecretsStore.open(tmp_path / "s.db", key=generate_key())
+    with pytest.raises(ValueError):
+        store.set("p", "X", "v", "Prod Env")
+
+
+def test_a_ciphertext_moved_to_another_row_fails_to_read(tmp_path: Path) -> None:
+    db = tmp_path / "s.db"
+    store = SecretsStore.open(db, key=generate_key())
+    store.set("p", "A", "alpha")
+    store.set("p", "B", "beta")
+    store._conn.execute(  # swap ciphertexts: the bound context no longer matches
+        "UPDATE secret_versions SET ciphertext = (SELECT ciphertext FROM secret_versions "
+        "WHERE name = 'A') WHERE name = 'B'"
+    )
+    with pytest.raises(ValueError, match="does not belong"):
+        store.get("p", "B")
+
+
+def test_an_old_secrets_table_is_migrated_into_the_default_environment(tmp_path: Path) -> None:
+    db = tmp_path / "s.db"
+    key = generate_key()
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE secrets (scope TEXT NOT NULL, name TEXT NOT NULL, ciphertext BLOB NOT NULL, "
+        "PRIMARY KEY (scope, name))"
+    )
+    conn.execute(
+        "INSERT INTO secrets VALUES ('p', 'OLD', ?)", (Fernet(key.encode()).encrypt(b"legacy"),)
+    )
+    conn.commit()
+    conn.close()
+    store = SecretsStore.open(db, key=key)
+    assert store.get("p", "OLD") == "legacy"
+    assert store.history("p", "OLD")[0][0] == 1
+    store.close()
+    SecretsStore.open(db, key=key).close()  # a second open does not migrate twice
