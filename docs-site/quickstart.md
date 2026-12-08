@@ -98,7 +98,8 @@ differently does not appear. `GET /api/projects/{id}/overview?since=<ISO time>` 
 What a builder leaves in `.cuttlefish/artifacts/` shows on the Chat tab's canvas and the Artifacts tab: markdown, images,
 `mp4` or `webm` video, and self-contained `.html` designs. A design runs in a sandbox with scripts on and everything else
 off (no network, no access to the dashboard, your files or its storage), so one that loads a library or font from a CDN shows
-without it; inline style, script and `data:` images work.
+without it; inline style, script and `data:` images work. An animation (`animation/<slug>.html`) plays when it opens,
+and **Replay** under the frame starts any design again.
 
 The project's **Chat** tab shows the builder's conversation as a thread, read live from Claude Code's own
 session record (`~/.claude/projects/<folder>/<session>.jsonl`; nothing is stored a second time). Tool calls are
