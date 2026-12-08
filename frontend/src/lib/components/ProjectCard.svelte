@@ -3,6 +3,7 @@
   import { agoIso } from "../artifacts";
   import { cardStatLine } from "../cardstat";
   import { cardFolder } from "../folders";
+  import { costText, usageTotals } from "../lastrun";
   import { parseTags } from "../grouping";
   import { whereItRuns } from "../placement";
   import { projectState, STATE_LABEL, type ProjectState } from "../projectstate";
@@ -62,7 +63,8 @@
   }
 
   // The card's one line of "what is going on", from what the summary already carries.
-  const tokens = $derived(Object.values(project.usage ?? {}).reduce((sum, u) => sum + u.tokens, 0));
+  const used = $derived(usageTotals(project.usage));
+  const tokens = $derived(used.tokens);
   let now = $state(Date.now() / 1000);
   $effect(() => {
     const tick = setInterval(() => (now = Date.now() / 1000), 5000);
@@ -137,7 +139,7 @@
     <p class="facts body-small">
       {#if active}{project.running ? "Active" : "Last active"} {active}{/if}
       {#if active && tokens > 0} &middot; {/if}
-      {#if tokens > 0}{tokens.toLocaleString("en-GB")} tokens{/if}
+      {#if tokens > 0}{tokens.toLocaleString("en-GB")} tokens{#if used.cost_usd !== null}{" · " + costText(used.cost_usd)}{/if}{/if}
     </p>
   {/if}
 
