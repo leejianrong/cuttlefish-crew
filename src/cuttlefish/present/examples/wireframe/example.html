@@ -1,13 +1,35 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Example wireframe</title>
 <meta name="cuttlefish:artifact" content="wireframe">
-<meta name="description" content="A header, a sidebar and a content area.">
+<meta name="description" content="Three screens: a list, an item and settings. Boxes marked go move between them.">
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#fff;color:#222}
+.screen{display:none;padding:8px}.screen.on{display:block}
 .box{border:2px dashed #888;padding:10px;margin:8px;background:#f4f4f4}
+.go{border-style:solid;border-color:#2b6cff;color:#1546b8;cursor:pointer}
 .row{display:flex;flex-wrap:wrap}.side{width:140px}.main{flex:1;min-width:180px;min-height:120px}
+.tag{font-size:11px;color:#666;margin:8px}
 </style></head><body>
-<div class="box">Header: logo, search</div>
-<div class="row"><div class="box side">Sidebar<br>Projects<br>Settings</div>
-<div class="box main">Content: list of items, each with a title and a status chip</div></div>
-</body></html>
+<section class="screen on" id="list">
+<div class="tag">Screen: list</div>
+<div class="box">Header: logo, search, <span class="box go" data-to="settings" role="button" tabindex="0">Settings</span></div>
+<div class="row"><div class="box side">Sidebar<br>Projects<br>Archive</div>
+<div class="box main">Content: items, each with a title and a status chip
+<div class="box go" data-to="item" role="button" tabindex="0">Item 1: Fix the login bug (open)</div>
+<div class="box go" data-to="item" role="button" tabindex="0">Item 2: Add dark mode (done)</div></div></div>
+</section>
+<section class="screen" id="item">
+<div class="tag">Screen: item</div>
+<div class="box go" data-to="list" role="button" tabindex="0">Back to the list</div>
+<div class="box">Title, status chip, description, and the activity log</div>
+</section>
+<section class="screen" id="settings">
+<div class="tag">Screen: settings</div>
+<div class="box go" data-to="list" role="button" tabindex="0">Back to the list</div>
+<div class="box">Notifications, theme, account</div>
+</section>
+<script>
+function show(id){document.querySelectorAll(".screen").forEach(function(s){s.className="screen"+(s.id==id?" on":"")})}
+document.addEventListener("click",function(e){var t=e.target.closest("[data-to]");if(t)show(t.getAttribute("data-to"))});
+document.addEventListener("keydown",function(e){if(e.key=="Enter"&&e.target.getAttribute&&e.target.getAttribute("data-to"))show(e.target.getAttribute("data-to"))});
+</script></body></html>

@@ -33,6 +33,9 @@ The file runs in a locked frame: no network, no access to the app, no way to nav
 - Keep it small, under 200 KB. A slide deck has about 10 slides at most.
 - A slide deck moves on the arrow keys, on a horizontal swipe and on Next and Previous buttons, and stays readable
   on a phone held sideways (about 390 px tall). Copy `examples/slides/example.html`, which does all three.
+- A wireframe with more than one screen puts each in `<section class="screen" id="NAME">` and marks every box that
+  leads to another screen with `data-to="NAME"`; one small script shows the screen clicked. Copy
+  `examples/wireframe/example.html`. Draw boxes and labels only: no real data, colours or styling to judge.
 
 For a doc, start with a `# Title` line. Raw HTML inside markdown is not shown.
 
