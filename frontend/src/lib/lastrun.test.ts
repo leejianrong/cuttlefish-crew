@@ -2,7 +2,15 @@
 
 import { describe, expect, it } from "vitest";
 import type { EpisodicEventView } from "./api";
-import { lastRun, modelWords, notRunText, runFigures, runHeading } from "./lastrun";
+import {
+  costText,
+  lastRun,
+  modelWords,
+  notRunText,
+  runFigures,
+  runHeading,
+  usageTotals,
+} from "./lastrun";
 
 function event(
   ts: string,
@@ -120,5 +128,17 @@ describe("lastRun", () => {
   it("leaves out a cost no role reported", () => {
     const run = lastRun(events, { builder: "done" }, { builder: { tokens: 500, cost_usd: null } });
     expect(runFigures(run!)).toBe("2 files changed · 12 min · 500 tokens");
+  });
+});
+
+describe("usage totals", () => {
+  it("adds tokens and costs, and keeps a cost nobody reported as null", () => {
+    expect(usageTotals(undefined)).toEqual({ tokens: 0, cost_usd: null });
+    expect(
+      usageTotals({ a: { tokens: 800, cost_usd: 0.05 }, b: { tokens: 700, cost_usd: null } }),
+    ).toEqual({ tokens: 1500, cost_usd: 0.05 });
+    expect(usageTotals({ a: { tokens: 1, cost_usd: null } }).cost_usd).toBeNull();
+    expect(costText(0.049)).toBe("$0.05");
+    expect(costText(null)).toBe("");
   });
 });

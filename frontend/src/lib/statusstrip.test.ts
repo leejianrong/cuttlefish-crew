@@ -67,6 +67,15 @@ describe("status strip (CUT-286)", () => {
     expect(texts(input)).toEqual(["Team running", "2k tokens", "cuttlefish/x", "Pull request"]);
   });
 
+  it("puts the team's cost beside its tokens when a backend reported one", () => {
+    const input = base({
+      session: null,
+      autopilot: null,
+      usage: { a: { tokens: 800, cost_usd: 0.04 }, b: { tokens: 700, cost_usd: 0.01 } },
+    });
+    expect(texts(input)).toContain("2k tokens · $0.05");
+  });
+
   it("adds gh's word on the pull request to its link, and only when gh could say", () => {
     const pr: PrStatusResult = {
       ok: true,
