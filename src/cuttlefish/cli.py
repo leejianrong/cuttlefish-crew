@@ -597,6 +597,24 @@ def _secrets(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     store = _open_secrets_store_or_exit()
+    if args.secrets_command == "audit":
+        try:
+            if args.verify:
+                broken = store.audit_verify()
+                print(
+                    "cuttlefish: audit chain intact"
+                    if broken is None
+                    else f"cuttlefish: audit chain broken at line {broken}"
+                )
+                return EXIT_OK if broken is None else EXIT_TASK_FAILED
+            for line in store.audit_log(args.limit):
+                stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(str(line["at"]))))
+                print(
+                    f"{stamp}\t{line['event']}\t{line['scope']}/{line['environment']}/{line['name']}\t{line['actor']}"
+                )
+            return EXIT_OK
+        finally:
+            store.close()
     scope = SHARED_SCOPE if args.shared else args.project
     env = args.env
     try:
@@ -1680,6 +1698,9 @@ def build_parser() -> argparse.ArgumentParser:
         bulk.add_argument("--format", choices=SECRET_FORMATS, default="dotenv")
         if verb == "import":
             bulk.add_argument("file", help="The file to read, or - for stdin")
+    audit_parser = secrets_sub.add_parser("audit", help="Show who touched which secret (no values)")
+    audit_parser.add_argument("--verify", action="store_true", help="Check the chain is unbroken")
+    audit_parser.add_argument("--limit", type=int, default=50, help="Lines to show (default: 50)")
     rollback_parser = secrets_sub.add_parser("rollback", help="Restore an earlier version")
     _add_scope_and_name(rollback_parser)
     rollback_parser.add_argument("version", type=int, help="The version to restore")
