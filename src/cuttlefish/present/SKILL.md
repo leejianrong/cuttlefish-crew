@@ -31,6 +31,8 @@ The file runs in a locked frame: no network, no access to the app, no way to nav
   `<meta name="description" content="one sentence">`.
 - Make it readable at phone width (390 px) and on a dark or light background: set `color` and `background` yourself.
 - Keep it small, under 200 KB. A slide deck has about 10 slides at most.
+- A slide deck moves on the arrow keys, on a horizontal swipe and on Next and Previous buttons, and stays readable
+  on a phone held sideways (about 390 px tall). Copy `examples/slides/example.html`, which does all three.
 
 For a doc, start with a `# Title` line. Raw HTML inside markdown is not shown.
 
