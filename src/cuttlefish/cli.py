@@ -86,6 +86,7 @@ from cuttlefish.projects.store import (
 from cuttlefish.relay.server import DEFAULT_RELAY_PORT
 from cuttlefish.roles import BUILTIN_ROLES, UnknownTemplateError, role_definition, template_roles
 from cuttlefish.secrets.store import (
+    LOCAL_ACTOR,
     SHARED_SCOPE,
     InvalidSecretsKeyError,
     MissingSecretsKeyError,
@@ -615,6 +616,22 @@ def _secrets(args: argparse.Namespace) -> int:
             return EXIT_OK
         finally:
             store.close()
+    if args.secrets_command == "run":
+        try:
+            only = [n for n in args.only.split(",") if n] if args.only else None
+            names = only or store.visible_names(args.project, args.env)
+            values = store.resolve(args.project, names, args.env, actor=LOCAL_ACTOR)
+        finally:
+            store.close()
+        missing = [n for n in only or [] if n not in values]
+        if missing:
+            print(f"cuttlefish: no secret named {', '.join(missing)}", file=sys.stderr)
+            return EXIT_TASK_FAILED
+        command = args.run_argv[1:] if args.run_argv[:1] == ["--"] else args.run_argv
+        if not command:
+            print("cuttlefish: give a command after --", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+        return subprocess.call(command, env={**os.environ, **values})
     scope = SHARED_SCOPE if args.shared else args.project
     env = args.env
     try:
@@ -1698,6 +1715,13 @@ def build_parser() -> argparse.ArgumentParser:
         bulk.add_argument("--format", choices=SECRET_FORMATS, default="dotenv")
         if verb == "import":
             bulk.add_argument("file", help="The file to read, or - for stdin")
+    run_parser = secrets_sub.add_parser(
+        "run", help="Run a command with a project's secrets as environment variables"
+    )
+    run_parser.add_argument("--project", required=True, help="The project scope")
+    run_parser.add_argument("--env", default="default", help="The environment (default: default)")
+    run_parser.add_argument("--only", help="Comma-separated names to pass; nothing else is")
+    run_parser.add_argument("run_argv", nargs=argparse.REMAINDER, help="-- then the command")
     audit_parser = secrets_sub.add_parser("audit", help="Show who touched which secret (no values)")
     audit_parser.add_argument("--verify", action="store_true", help="Check the chain is unbroken")
     audit_parser.add_argument("--limit", type=int, default=50, help="Lines to show (default: 50)")
