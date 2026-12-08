@@ -1,5 +1,11 @@
 <script lang="ts">
-  import type { FleetClient, ProjectSecrets, ProjectSummary, SecretRow } from "../api";
+  import type {
+    FleetClient,
+    ProjectSecrets,
+    ProjectSummary,
+    SecretRow,
+    SecretVersion,
+  } from "../api";
   import { credentialNote, suggestedNames } from "../secrets";
   import Icon from "./Icon.svelte";
   import SecretDialog, { type SecretDialogState } from "./SecretDialog.svelte";
@@ -23,12 +29,17 @@
   let dialog = $state<SecretDialogState | null>(null);
   let copied = $state(false);
 
+  // The environment being shown ("default", "prod", ...), and one's version history while it is open.
+  let env = $state("default");
+  let newEnv = $state("");
+  let historyOf = $state<{ name: string; versions: SecretVersion[] } | null>(null);
+
   const KEY_COMMAND = "cuttlefish secrets generate-key";
 
   async function load() {
     const id = project.id;
     try {
-      const next = await client.listProjectSecrets(id);
+      const next = await client.listProjectSecrets(id, env);
       if (id === project.id) {
         data = next;
         failed = false;
@@ -40,8 +51,46 @@
 
   $effect(() => {
     void project.id;
+    void env;
+    historyOf = null;
     if (active) load();
   });
+
+  // Another project starts at its default environment.
+  $effect(() => {
+    void project.id;
+    env = "default";
+  });
+
+  const environments = $derived(
+    data && data.environments.includes(env) ? data.environments : [...(data?.environments ?? ["default"]), env],
+  );
+
+  function addEnvironment() {
+    const name = newEnv.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name)) {
+      status = "An environment's name is lowercase letters, digits, - and _, like prod.";
+      return;
+    }
+    env = name;
+    newEnv = "";
+    status = null;
+  }
+
+  async function showHistory(name: string) {
+    if (historyOf?.name === name) {
+      historyOf = null;
+      return;
+    }
+    historyOf = { name, versions: (await client.secretHistory(project.id, name, env)).versions };
+  }
+
+  async function restore(name: string, version: number) {
+    await client.rollbackSecret(project.id, name, version, env);
+    status = `Restored version ${version} of ${name} as a new version. It applies the next time the team starts.`;
+    historyOf = null;
+    await load();
+  }
 
   const own = $derived(data?.project ?? []);
   // A shared secret the project overrides is shown once, as the project's own.
@@ -60,13 +109,13 @@
 
   async function save(name: string, value: string) {
     const replacing = own.some((row) => row.name === name);
-    await client.setProjectSecret(project.id, name, value);
+    await client.setProjectSecret(project.id, name, value, env);
     status = `${replacing ? "Replaced" : "Saved"} ${name}. It applies the next time the team starts.`;
     await load();
   }
 
   async function remove(name: string) {
-    await client.deleteProjectSecret(project.id, name);
+    await client.deleteProjectSecret(project.id, name, env);
     status = `Removed ${name}. Agents lose it the next time the team starts.`;
     await load();
   }
@@ -121,6 +170,15 @@
       Secrets reach every role in this project as environment variables. Values can be replaced,
       never shown. Changes apply the next time the team starts.
     </p>
+    <div class="envs" role="group" aria-label="Environment">
+      {#each environments as name (name)}
+        <button class="chip" class:on={name === env} type="button" aria-pressed={name === env} onclick={() => (env = name)}>{name}</button>
+      {/each}
+      <form class="newenv" onsubmit={(e) => { e.preventDefault(); addEnvironment(); }}>
+        <input class="mono" placeholder="new environment" aria-label="New environment name" bind:value={newEnv} />
+        <button class="btn btn-text sm" type="submit">Add</button>
+      </form>
+    </div>
     {#if status}<p class="status body-medium" role="status">{status}</p>{/if}
 
     {#if own.length === 0 && shared.length === 0}
@@ -155,9 +213,23 @@
                 {/if}
               </div>
               <div class="acts">
+                <button class="btn btn-text sm" type="button" aria-label="History of {row.name}" aria-expanded={historyOf?.name === row.name} onclick={() => showHistory(row.name)}>History</button>
                 <button class="btn btn-text sm" type="button" aria-label="Replace {row.name}" onclick={() => open("replace", row.name)}>Replace</button>
                 <button class="btn btn-danger-text sm" type="button" aria-label="Remove {row.name}" onclick={() => open("remove", row.name)}>Remove</button>
               </div>
+              {#if historyOf?.name === row.name}
+                <ul class="versions" aria-label="Versions of {row.name}">
+                  {#each historyOf.versions as v, i (v.version)}
+                    <li>
+                      <span class="mono">v{v.version}</span>
+                      <span class="muted">{new Date(v.at * 1000).toLocaleString()}</span>
+                      {#if i === 0}<span class="tag">Current</span>{:else}
+                        <button class="btn btn-text sm" type="button" aria-label="Restore version {v.version} of {row.name}" onclick={() => restore(row.name, v.version)}>Restore</button>
+                      {/if}
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -228,6 +300,61 @@
 
   .info {
     max-width: 65ch;
+  }
+
+  .envs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .chip {
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: var(--md-sys-shape-corner-small);
+    border: 1px solid var(--md-sys-color-outline);
+    background: transparent;
+    color: var(--md-sys-color-on-surface);
+    cursor: pointer;
+  }
+
+  .chip.on {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+  }
+
+  .newenv {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .newenv input {
+    width: 11rem;
+    min-height: 32px;
+    padding: 0 8px;
+    border-radius: var(--md-sys-shape-corner-small);
+    border: 1px solid var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface);
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .versions {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 4px 0 0 36px;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .versions li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
   }
 
   .status {

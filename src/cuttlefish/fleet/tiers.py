@@ -151,6 +151,9 @@ ROUTE_TIERS: dict[tuple[str, str], Tier | None] = {
     ("GET", "/api/projects/{project_id}/secrets"): Tier.ADMIN,
     ("PUT", "/api/projects/{project_id}/secrets/{name}"): Tier.ADMIN,
     ("DELETE", "/api/projects/{project_id}/secrets/{name}"): Tier.ADMIN,
+    ("GET", "/api/projects/{project_id}/secrets/{name}/history"): Tier.ADMIN,  # names and times
+    ("POST", "/api/projects/{project_id}/secrets/{name}/rollback"): Tier.ADMIN,
+    ("GET", "/api/secrets/audit"): Tier.ADMIN,
     ("GET", "/api/secrets"): Tier.ADMIN,
     ("PUT", "/api/secrets/{name}"): Tier.ADMIN,
     ("DELETE", "/api/secrets/{name}"): Tier.ADMIN,

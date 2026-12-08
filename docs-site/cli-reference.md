@@ -644,7 +644,9 @@ and what you said. A digest says it names no remaining work. cuttlefish makes no
 The side bar's **Secrets** screen manages the secrets shared with every project (add, replace, remove; the remove dialog says how
 many projects lose it).
 
-A project's **Secrets** tab lists its secrets (a lock, the name and a fixed run of dots: values are never shown), adds and replaces
+A project's **Secrets** tab has environment chips (`default`, `prod`, ...; type a name to add one) and a **History** button on each
+secret that lists its versions with a **Restore** for any older one (a restore writes a new version). A project's own
+environment falls back to `default`, then to the shared secrets (ADR-0058). It lists its secrets (a lock, the name and a fixed run of dots: values are never shown), adds and replaces
 one in a dialog, and removes one after a confirmation. Secrets shared with every project show read-only below. An agent key is
 marked, with a line saying who can see it. With no secrets key the tab explains how to turn secrets on and offers no form.
 
@@ -658,6 +660,10 @@ shared ones) as environment variables; a change applies to the next start. A sec
 | `GET /api/projects/{id}/secrets` | `{"enabled", "project": [{"name", "kind"}], "shared": [...]}`. `kind` is `credential` when a backend runs on that name (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), else `secret`. Names only. |
 | `PUT /api/projects/{id}/secrets/{name}` | Body `{"value": "..."}`. Replaces any value. The name is capitals, digits and underscores (400 otherwise). |
 | `DELETE /api/projects/{id}/secrets/{name}` | Removes it (404 when not set). |
+| `GET /api/projects/{id}/secrets/{name}/history`, `POST .../rollback` | Versions as `{"versions": [{"version", "at"}]}` newest first; rollback takes `{"version": N}` and returns the new version (404 for an unknown one). Admin. |
+| `GET /api/secrets/audit?limit=N` | The newest audit lines `{"lines": [{"seq", "at", "event", "scope", "environment", "name", "actor"}]}`, never a value. `actor` is `person:owner`, `device:<name>` through the relay, or `manager`. Admin. |
+
+The project routes take `?env=NAME` (default `default`); the list adds `environment` and `environments`.
 | `GET /api/secrets`, `PUT`/`DELETE /api/secrets/{name}` | The same for secrets shared with every project. Each row of the list also has `overridden_in` (projects with their own value, which keep it) and `lost_by` (projects that would lose the name if it were removed), by project name. |
 
 A value is never in a response, the journal or a log line (the journal scrubs every secret a team was handed). With no
