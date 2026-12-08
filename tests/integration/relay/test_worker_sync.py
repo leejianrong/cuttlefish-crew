@@ -14,6 +14,7 @@ from test_pairing_and_tiers import OWNER, Rig
 from test_worker_join import FAST, _join, _online, _until, _workers
 
 from cuttlefish.worker import run as worker_run
+from cuttlefish.worker.sync import MANIFEST
 
 PROVIDER_KEY = (
     "sk-" + "d4" * 15
@@ -44,7 +45,14 @@ async def _until_drift(rig: Rig, wanted: Any) -> list[str]:
 
 
 def _everything_on_disk(root: Path) -> str:
-    return "\n".join(p.read_text(errors="ignore") + p.name for p in root.rglob("*") if p.is_file())
+    seen: list[str] = []
+    for p in root.rglob("*"):
+        try:
+            if p.is_file():
+                seen.append(p.read_text(errors="ignore") + p.name)
+        except FileNotFoundError:
+            continue  # the worker renamed a .part file into place between the listing and the read
+    return "\n".join(seen)
 
 
 async def test_a_skill_added_on_the_controller_appears_on_the_worker_and_secrets_never_do(
@@ -79,7 +87,13 @@ async def test_a_skill_added_on_the_controller_appears_on_the_worker_and_secrets
 
         # The skill is on the worker, in its own folder and where Claude Code looks.
         async def synced() -> bool:
-            return (home / "synced/skills/review/SKILL.md").exists()
+            # The worker applies the set on a thread and writes the manifest last, after every file
+            # and the skill copies; the first file appearing does not mean the rest are there yet.
+            try:
+                held = json.loads((home / "synced" / MANIFEST).read_text())
+            except (OSError, ValueError):
+                return False
+            return {"skills/review/SKILL.md", "instructions/team.md", "mcp.json"} <= set(held)
 
         await _until(synced, 15)
         assert (claude / "skills/review/SKILL.md").read_text() == "# Review\nRead the diff.\n"
