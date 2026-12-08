@@ -21,6 +21,8 @@
     resetRole,
     roleFromBuiltin,
     roleNameProblem,
+    sameGrants,
+    toggleGrant,
   } from "../team";
   import { mergeLabel, teamBranch, type TeamBranch } from "../teambranch";
   import { clearDraft, loadDraft, saveDraft } from "../drafts";
@@ -57,6 +59,15 @@
   ];
 
   let limitCatalog = $state<LimitInfo[]>([]);
+  // The project's own and shared secret names a role can be limited to (never values).
+  let secretNames = $state<string[]>([]);
+  $effect(() => {
+    client.listProjectSecrets(project.id).then(
+      (list) =>
+        (secretNames = [...new Set([...list.project, ...list.shared].filter((row) => row.kind === "secret").map((row) => row.name))].sort()),
+      () => (secretNames = []),
+    );
+  });
   // The project's own limits being edited, and a counter that re-creates the editors when the
   // values change from outside them (a save, a discard, another role).
   const ownLimits = (): LimitValues => ({ ...project.limits });
@@ -116,7 +127,8 @@
       a.persona !== b.persona ||
       (a.backend ?? null) !== (b.backend ?? null) ||
       (a.access ?? null) !== (b.access ?? null) ||
-      !sameLimits(a.limits, b.limits)
+      !sameLimits(a.limits, b.limits) ||
+      !sameGrants(a.secrets, b.secrets)
     );
   }
 
@@ -470,6 +482,48 @@
             </p>
           {/if}
 
+          {#if secretNames.length > 0}
+            <details class="role-limits" open={draft.secrets != null} data-testid="role-secrets">
+              <summary class="title-small">
+                Secrets for {selected.name}
+                <span class="body-small muted">
+                  {draft.secrets == null
+                    ? "every secret the project has"
+                    : `${draft.secrets.length} of ${secretNames.length} granted`}
+                </span>
+              </summary>
+              <div class="grants">
+              <label class="check">
+                <input
+                  type="checkbox"
+                  checked={draft.secrets == null}
+                  onchange={() => edit({ secrets: draft.secrets == null ? [] : null })}
+                />
+                Every secret the project has
+              </label>
+              {#if draft.secrets != null}
+                {#each secretNames as name (name)}
+                  <label class="check">
+                    <input
+                      type="checkbox"
+                      checked={draft.secrets.includes(name)}
+                      onchange={() => edit({ secrets: toggleGrant(draft.secrets ?? [], name) })}
+                    />
+                    <span class="mono">{name}</span>
+                  </label>
+                {/each}
+                {@const refused = secretNames.filter((name) => !draft.secrets?.includes(name))}
+                {#if refused.length > 0}
+                  <p class="body-small muted" data-testid="role-secrets-refused">
+                    Refused to {selected.name}: <span class="mono">{refused.join(", ")}</span>. Its
+                    agent never receives them. Applies from the next start.
+                  </p>
+                {/if}
+              {/if}
+              </div>
+            </details>
+          {/if}
+
           {#if limitCatalog.length > 0}
             <details class="role-limits" open={overrideCount(draft.limits) > 0}>
               <summary class="title-small">
@@ -756,6 +810,19 @@
     display: flex;
     flex-direction: column;
     gap: 1rem;
+  }
+
+  .grants {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 8px;
+  }
+
+  .grants .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 
   .role-limits summary {

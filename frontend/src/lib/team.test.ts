@@ -8,6 +8,8 @@ import {
   backendLabel,
   modeLabel,
   addCommand,
+  sameGrants,
+  toggleGrant,
   addableBuiltins,
   allowToLines,
   canReset,
@@ -248,5 +250,19 @@ describe("a device refused by its tier", () => {
     expect(saveFailure(refused, [])).not.toContain("still running");
     expect(saveFailure(refused, ["mode"])).toMatch(/^Saved mode, but not the rest\. This device/);
     expect(startFailure(refused)).toContain("needs admin");
+  });
+});
+
+describe("secret grants", () => {
+  it("treats null as every secret and compares lists without order", () => {
+    expect(sameGrants(null, undefined)).toBe(true);
+    expect(sameGrants(null, [])).toBe(false);
+    expect(sameGrants(["B", "A"], ["A", "B"])).toBe(true);
+    expect(sameGrants(["A"], ["A", "B"])).toBe(false);
+  });
+
+  it("toggles a name in and out", () => {
+    expect(toggleGrant(["A"], "B")).toEqual(["A", "B"]);
+    expect(toggleGrant(["A", "B"], "A")).toEqual(["B"]);
   });
 });

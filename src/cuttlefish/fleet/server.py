@@ -119,7 +119,7 @@ from cuttlefish.roles import (
     is_default_prompt,
     template_roles,
 )
-from cuttlefish.secrets.store import DEFAULT_ENVIRONMENT, LOCAL_ACTOR
+from cuttlefish.secrets.store import DEFAULT_ENVIRONMENT, LOCAL_ACTOR, check_name
 from cuttlefish.usage import BOARD, WARN_AT_PERCENT
 
 #: Distinct from satay's own `x-satay-token` (ADR-0046) -- a fleet-daemon request
@@ -211,6 +211,7 @@ def _project_json(daemon: FleetDaemon, project_id: str, *, summary: bool = False
                 "backend": r.backend,
                 "access": r.access,
                 "limits": dict(r.limits),
+                "secrets": list(r.secrets) if r.secrets is not None else None,
                 "default_prompt": is_default_prompt(r),
             }
             for r in project.roles
@@ -312,6 +313,7 @@ def _roles_from_body(body: dict[str, Any]) -> tuple[RoleDefinition, ...]:
             backend=_backend_from(r.get("backend")),
             access=_access_from(r.get("access")),
             limits=_limits_from(r.get("limits")),
+            secrets=_secret_grants_from(r.get("secrets")),
         )
         for r in body.get("roles", [])
     )
@@ -323,6 +325,20 @@ def _limits_from(value: Any) -> dict[str, int]:
         return validate_limits(value)
     except LimitsError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+def _secret_grants_from(value: Any) -> tuple[str, ...] | None:
+    """A role's allowed secret names: ``null`` is every name the project has (CUT-326)."""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise HTTPException(400, "'secrets' must be a list of names, or null for all")
+    try:
+        for name in value:
+            check_name(str(name))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return tuple(sorted({str(name) for name in value}))
 
 
 def _access_from(value: Any) -> str | None:
