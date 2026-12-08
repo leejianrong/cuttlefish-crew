@@ -127,7 +127,12 @@ class Scheduler:
                 return f"the builder is still on its previous goal (Autopilot: {phase})"
             await self._daemon.stop_agent_session(project_id)
         try:
-            await self._daemon.give_goal(project_id, schedule.goal, autopilot=Limits())
+            await self._daemon.give_goal(
+                project_id,
+                schedule.goal,
+                autopilot=Limits(),
+                auto_approve_by=schedule.id if schedule.auto_approve_plan else "",
+            )
         except Exception as exc:
             _LOG.warning("scheduled goal for %s not started: %s", project.name, exc)
             return f"the goal could not be started: {exc}"

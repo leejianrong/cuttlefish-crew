@@ -982,6 +982,7 @@ def _schedule(args: argparse.Namespace) -> int:
                         now=datetime.now(UTC),
                         grace_minutes=args.grace,
                         precheck=args.precheck,
+                        auto_approve_plan=args.auto_approve_plan,
                     ).to_json()
                 )
             )
@@ -1847,6 +1848,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Run first in the project folder; the run is skipped unless it exits 0. Held to the "
             "project's command rules like an agent's command, and never asks"
+        ),
+    )
+    sched_add.add_argument(
+        "--auto-approve-plan",
+        action="store_true",
+        help=(
+            "Approve the builder's plan for it, journaled as auto-approved by this schedule, "
+            "so the run needs no one (default: it waits under Needs you)"
         ),
     )
     sched_list = schedule_sub.add_parser("list", help="List schedules, soonest first")
