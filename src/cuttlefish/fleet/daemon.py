@@ -919,6 +919,7 @@ class FleetDaemon:
         backend: str | None = None,
         *,
         autopilot: Limits | None = None,
+        auto_approve_by: str = "",
     ) -> tuple[dict[str, str], SessionInfo]:
         """Start the project's builder with ``text`` as its first message (CUT-171).
 
@@ -927,7 +928,8 @@ class FleetDaemon:
         to instead (`FleetError`), and the goal is only recorded once the session has started.
 
         ``autopilot`` (its limits) turns Autopilot on (CUT-174): the builder is told to plan first
-        and wait for approval, and the daemon keeps it going after that."""
+        and wait for approval, and the daemon keeps it going after that. ``auto_approve_by`` (a
+        schedule's id, CUT-253) approves the plan for it, journaled with that id."""
         goal = text.strip()
         if not goal:
             raise FleetError("Say what the builder should do.")
@@ -973,7 +975,7 @@ class FleetDaemon:
             )
         )
         if autopilot is not None:
-            await self.autopilot.begin(project, goal, chosen, autopilot)
+            await self.autopilot.begin(project, goal, chosen, autopilot, auto_approve_by)
         return record, info
 
     async def _share_into(self, project: Project, path: str) -> dict[str, object]:

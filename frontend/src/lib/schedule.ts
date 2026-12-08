@@ -61,6 +61,10 @@ export function precheckLine(s: { precheck?: string | null }): string | null {
   return s.precheck ? `Runs only if ${s.precheck} exits 0.` : null;
 }
 
+export function autoPlanLine(s: { auto_approve_plan?: boolean }): string | null {
+  return s.auto_approve_plan ? "Its plan is approved automatically, so no one is asked." : null;
+}
+
 export function canAdd(goal: string, recurrence: string | null): boolean {
   return goal.trim().length > 0 && recurrence !== null;
 }

@@ -64,7 +64,12 @@ not start, the daemon is closing) also skips; a precheck that cannot answer neve
 starts its goal the way **Give the builder a goal** does:
 Autopilot is on, and your [**Its own branch**](branches-and-pull-requests.md) setting is respected. Autopilot plans
 first, so an unattended run waits at the plan under **Needs you** until you approve it. It does not act with nobody
-watching.
+watching, unless you ask it to.
+
+`--auto-approve-plan` (or **Approve the builder's plan automatically** on the page) approves the plan for that schedule's
+runs, so a run needs no one. It is off by default and set per schedule at the Admin tier. The journal records the
+approval as `The plan was auto-approved by schedule <id>`. It approves the plan only: commands are still held to the
+never-allowed list and your rules, and a branch setting is still respected. It does not answer command approvals.
 
 On the manager's project a due schedule is a check-in typed into its session instead of a goal; see
 [waking the manager](manager-tools.md#waking-the-manager-on-a-schedule).

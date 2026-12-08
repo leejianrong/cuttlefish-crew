@@ -563,6 +563,8 @@ export interface Schedule {
   grace_minutes?: number | null;
   /** CUT-297: a command that must exit 0 for a run to go ahead; null has no check. */
   precheck?: string | null;
+  /** CUT-253: the run's plan is approved for it instead of waiting under Needs you. */
+  auto_approve_plan?: boolean;
 }
 
 /** The answer to "open a pull request" (CUT-241). A refusal is `ok: false` with a plain reason;
@@ -992,7 +994,11 @@ export class FleetClient {
     id: string,
     goal: string,
     recurrence: string,
-    options: { grace_minutes?: number | null; precheck?: string | null } = {},
+    options: {
+      grace_minutes?: number | null;
+      precheck?: string | null;
+      auto_approve_plan?: boolean;
+    } = {},
   ): Promise<Schedule> {
     return this.request(`/api/projects/${id}/schedules`, {
       method: "POST",

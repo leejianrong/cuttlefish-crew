@@ -107,8 +107,14 @@ class Rig:
         if until is not None:
             assert until()
 
-    async def begin(self, limits: Limits | None = None) -> None:
-        await self.autopilot.begin(self.project, "Build it", "claude-code", limits or Limits())  # type: ignore[arg-type]
+    async def begin(self, limits: Limits | None = None, auto_approve_by: str = "") -> None:
+        await self.autopilot.begin(
+            self.project,  # type: ignore[arg-type]
+            "Build it",
+            "claude-code",
+            limits or Limits(),
+            auto_approve_by,
+        )
 
     async def approved(self, limits: Limits | None = None) -> None:
         await self.begin(limits)
@@ -372,3 +378,20 @@ async def test_the_projects_wait_and_the_builders_destructive_options_go_with_th
     await rig.stopped()
     assert rig.daemon.decisions[0]["wait_s"] == 1800
     assert rig.daemon.decisions[0]["destructive"] == frozenset({"b"})
+
+
+async def test_a_plan_is_approved_for_a_run_a_schedule_started_and_says_which(rig: Rig) -> None:
+    await rig.begin(auto_approve_by="sched1")
+    rig.plan("- [ ] one", "- [ ] two")
+    await rig.stopped()
+    assert rig.state.phase == "running"
+    assert rig.state.reason == "The plan was auto-approved by schedule sched1."
+    assert rig.daemon.sent == [APPROVAL_TEXT]
+    assert not any(e.payload.phase == "awaiting_approval" for e in rig.daemon.events)
+
+
+async def test_a_plan_still_waits_for_a_person_without_the_option(rig: Rig) -> None:
+    await rig.begin()
+    rig.plan("- [ ] one")
+    await rig.stopped()
+    assert rig.state.phase == "awaiting_approval" and rig.daemon.sent == []

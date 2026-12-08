@@ -12,6 +12,7 @@
     graceMinutes,
     nextLine,
     precheckLine,
+    autoPlanLine,
     resultLine,
     type RecurrenceKind,
   } from "../schedule";
@@ -31,6 +32,7 @@
   let cron = $state("0 9 * * 1-5");
   let grace = $state("");
   let precheck = $state("");
+  let autoPlan = $state(false);
   let busy = $state(false);
   let confirming = $state<string | null>(null);
   let error = $state<string | null>(null);
@@ -82,10 +84,12 @@
       await client.addSchedule(projectId, goal.trim(), recurrence, {
         grace_minutes: graceRead.ok ? graceRead.value : null,
         precheck: precheck.trim() || null,
+        auto_approve_plan: autoPlan,
       });
       goal = "";
       grace = "";
       precheck = "";
+      autoPlan = false;
     });
     busy = false;
   }
@@ -104,8 +108,8 @@
   {:else}
     <p class="body-medium muted">
       The daemon gives the builder a goal on a schedule, with Autopilot on, while you are away.
-      Each run waits at the plan for your approval under Needs you. It never interrupts a builder that
-      is still on its last goal: that run is skipped and says so here. Times are UTC.
+      Each run waits at the plan for your approval under Needs you, unless you turn on automatic
+      approval for that schedule. It never interrupts a builder that is still on its last goal: that run is skipped and says so here. Times are UTC.
     </p>
   {/if}
 
@@ -118,6 +122,7 @@
             <p class="body-medium">{describeRecurrence(s.recurrence)}. Next: {nextLine(s, now)}</p>
             {#if graceLine(s)}<p class="body-small muted">{graceLine(s)}</p>{/if}
             {#if precheckLine(s)}<p class="body-small muted mono-line">{precheckLine(s)}</p>{/if}
+            {#if autoPlanLine(s)}<p class="body-small muted">{autoPlanLine(s)}</p>{/if}
             {#if resultLine(s)}
               <p class="body-small muted" data-testid="schedule-result">{resultLine(s)}</p>
             {/if}
@@ -217,6 +222,16 @@
         <input bind:value={precheck} placeholder="Optional, e.g. git diff --quiet origin/main" spellcheck="false" maxlength="500" />
       </label>
     </div>
+    {#if !manager}
+      <label class="check">
+        <input type="checkbox" bind:checked={autoPlan} />
+        <span class="body-medium">Approve the builder's plan automatically</span>
+      </label>
+      <p class="body-small muted">
+        Off, a scheduled run stops at plan approval under Needs you until you answer. On, it goes
+        straight to work. Commands are still held to the never-allowed list and your rules.
+      </p>
+    {/if}
     <p class="body-small muted">
       The check runs on this PC in the project folder, under the project's command rules (the
       never-allowed list always holds; a command not on the list is skipped, never asked about),
@@ -321,5 +336,12 @@
 
   .error {
     color: var(--md-sys-color-error);
+  }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
   }
 </style>
