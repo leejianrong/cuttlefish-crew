@@ -111,3 +111,43 @@ def test_a_secret_in_the_goal_or_a_commit_never_reaches_the_pull_request_text(
     sent = "\n".join(pr_rig.gh_calls())
     assert secret not in sent and secret not in (result.title or "")
     assert "[redacted:OPENROUTER_API_KEY]" in sent
+
+
+@pytest.mark.parametrize(
+    ("url", "cli", "verb"),
+    [
+        ("git@gitlab.com:o/r.git", "glab", "mr create"),
+        ("https://gitlab.example.org/o/r.git", "glab", "mr create"),
+        ("https://codeberg.org/o/r.git", "tea", "pulls create"),
+        ("ssh://git@gitea.home.lan:2222/o/r.git", "tea", "pulls create"),
+        ("https://github.com/o/r.git", "gh", "pr create"),
+    ],
+)
+def test_the_forge_cli_follows_the_origin_host(
+    pr_rig: PrRig, url: str, cli: str, verb: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pr_rig.git("push", "-q", "-u", "origin", BRANCH)
+    pr_rig.git("remote", "set-url", "origin", url)
+    fake = pr_rig.bin / cli
+    if cli != "gh":
+        fake.write_text(f'#!/bin/sh\necho "$*" >> {pr_rig.log}\necho https://example.test/o/r/9\n')
+        fake.chmod(0o755)
+    result = open_pull_request(str(pr_rig.root), {**GOAL, "branch": BRANCH}, [], push=False)
+    assert result.ok and result.url
+    log = pr_rig.log.read_text()
+    assert verb in log and "Add a summary command" in log
+
+
+def test_a_missing_glab_names_glab_not_gh(pr_rig: PrRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    pr_rig.git("remote", "set-url", "origin", "https://gitlab.com/o/r.git")
+    result = open_pull_request(str(pr_rig.root), GOAL, [], push=True)
+    assert result.code == "gh_missing" and "glab" in (result.reason or "")
+
+
+def test_cuttlefish_forge_overrides_the_host(
+    pr_rig: PrRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pr_rig.git("remote", "set-url", "origin", "https://git.mycorp.example/o/r.git")
+    monkeypatch.setenv("CUTTLEFISH_FORGE", "gitlab")
+    result = open_pull_request(str(pr_rig.root), GOAL, [], push=True)
+    assert "glab" in (result.reason or "")
