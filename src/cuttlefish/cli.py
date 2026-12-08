@@ -85,6 +85,7 @@ from cuttlefish.projects.store import (
 )
 from cuttlefish.relay.server import DEFAULT_RELAY_PORT
 from cuttlefish.roles import BUILTIN_ROLES, UnknownTemplateError, role_definition, template_roles
+from cuttlefish.secrets.backup import BackupError, restore_backup, write_backup
 from cuttlefish.secrets.store import (
     LOCAL_ACTOR,
     SHARED_SCOPE,
@@ -614,6 +615,22 @@ def _secrets(args: argparse.Namespace) -> int:
                     f"{stamp}\t{line['event']}\t{line['scope']}/{line['environment']}/{line['name']}\t{line['actor']}"
                 )
             return EXIT_OK
+        finally:
+            store.close()
+    if args.secrets_command in ("backup", "restore"):
+        try:
+            phrase = _read_secret_value("backup passphrase")
+            path = Path(args.file)
+            if args.secrets_command == "backup":
+                count = write_backup(store, path, phrase)
+                print(f"cuttlefish: wrote {count} secret versions to {path}")
+            else:
+                count = restore_backup(store, path, phrase)
+                print(f"cuttlefish: restored {count} secret versions from {path}")
+            return EXIT_OK
+        except (BackupError, ValueError, OSError) as exc:
+            print(f"cuttlefish: {exc}", file=sys.stderr)
+            return EXIT_TASK_FAILED
         finally:
             store.close()
     if args.secrets_command == "run":
@@ -1722,6 +1739,11 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--env", default="default", help="The environment (default: default)")
     run_parser.add_argument("--only", help="Comma-separated names to pass; nothing else is")
     run_parser.add_argument("run_argv", nargs=argparse.REMAINDER, help="-- then the command")
+    for verb, text in (
+        ("backup", "Write an encrypted snapshot of every secret (passphrase prompted)"),
+        ("restore", "Read a snapshot into an empty store (passphrase prompted)"),
+    ):
+        secrets_sub.add_parser(verb, help=text).add_argument("file", help="The backup file")
     audit_parser = secrets_sub.add_parser("audit", help="Show who touched which secret (no values)")
     audit_parser.add_argument("--verify", action="store_true", help="Check the chain is unbroken")
     audit_parser.add_argument("--limit", type=int, default=50, help="Lines to show (default: 50)")

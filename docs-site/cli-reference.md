@@ -88,6 +88,7 @@ Manage the project-scoped, encrypted-at-rest secrets store.
 | `rollback --project NAME KEY N` | Write version N's value as a new version. Later versions are kept. |
 | `import FILE` / `export` | Read or print every secret as `--format dotenv`, `json` or `toml`. An import is all-or-nothing; `FILE` may be `-` for stdin. YAML is not read. |
 | `run --project NAME [--only A,B] -- CMD` | Run `CMD` with the project's secrets as environment variables. `--only` passes just those names; an unknown name runs nothing. The daemon's own variables are not added. |
+| `backup FILE` / `restore FILE` | Write every version of every secret to an encrypted file (mode 0600), under a passphrase you type, not the store key. Restore reads it into an **empty** store; a wrong passphrase or a damaged file changes nothing. |
 | `audit [--verify]` | Show who set, revealed, resolved or deleted which secret (never a value), or check the hash chain: exit 1 names the first broken line. |
 
 `--project NAME` can be `--shared` for the scope every project reads. `--env NAME` picks an environment (default `default`,
