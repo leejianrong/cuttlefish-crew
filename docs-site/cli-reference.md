@@ -658,7 +658,7 @@ marked, with a line saying who can see it. With no secrets key the tab explains 
 
 Secrets set through the daemon are stored encrypted in `~/.cuttlefish/secrets.db`, one file for every project, under
 the daemon's `CUTTLEFISH_SECRETS_KEY`. A team start hands the agents every secret its project can use (its own and the
-shared ones) as environment variables; a change applies to the next start. A secret in the project folder's own
+shared ones) as environment variables; a change applies to the next start. To give a role fewer, open it in **Settings → Team**: its **Secrets** section lists the project's names, and unticking *Every secret the project has* lets you grant only some. The editor says which names are refused, and that role's agent never receives them (a backend's own model key is unaffected). The same field is `secrets` on a role in the project routes (`null` is all). A secret in the project folder's own
 `.cuttlefish/secrets.db` (what `cuttlefish secrets` wrote) is still read, after the central store.
 
 | Route | What it does |

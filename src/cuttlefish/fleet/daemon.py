@@ -344,6 +344,8 @@ def _build_role_inputs(
         limits = merge_limits(project.limits, role_def.limits if role_def else None)
         if limits:
             role_input["limits"] = limits
+        if role_def is not None and role_def.secrets is not None:
+            role_input["secrets"] = list(role_def.secrets)
         inputs.append(role_input)
     return inputs
 
@@ -363,6 +365,7 @@ def _to_persisted_roles(role_inputs: list[RoleInput]) -> tuple[PersistedRole, ..
             access=role.get("access"),
             presets=tuple(role["presets"]) if "presets" in role else None,
             limits=role.get("limits") or {},
+            secrets=tuple(role["secrets"]) if "secrets" in role else None,
         )
         for role in role_inputs
     )
@@ -384,6 +387,8 @@ def _persisted_roles_to_inputs(roles: tuple[PersistedRole, ...]) -> list[RoleInp
             role_input["presets"] = list(role.presets)
         if role.limits:
             role_input["limits"] = dict(role.limits)
+        if role.secrets is not None:
+            role_input["secrets"] = list(role.secrets)
         inputs.append(role_input)
     return inputs
 

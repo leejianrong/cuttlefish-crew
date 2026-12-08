@@ -233,6 +233,35 @@ def test_role_backend_is_threaded_into_inputs_and_survives_the_persisted_checkpo
     assert _persisted_roles_to_inputs(_to_persisted_roles(role_inputs)) == role_inputs
 
 
+def test_a_roles_secret_grants_reach_its_task_and_survive_the_persisted_checkpoint(
+    tmp_path: Path,
+) -> None:
+    """CUT-326: the grant is in the role's input only when set (an empty list is a grant of
+    nothing), is passed to the delegation as `secret_grants`, and survives a resume."""
+    from cuttlefish.fleet.daemon import _persisted_roles_to_inputs, _to_persisted_roles
+    from cuttlefish.team import _backend_kwargs
+
+    daemon = FleetDaemon(ProjectStore.open(tmp_path / "projects.db"))
+    project = daemon.projects.register(
+        name="alpha",
+        root=str(tmp_path / "alpha"),
+        roles=(
+            RoleDefinition(name="builder", secrets=("GITHUB_TOKEN",)),
+            RoleDefinition(name="reviewer", secrets=()),
+        ),
+    )
+    builder, reviewer, scribe = _build_role_inputs(
+        project,
+        [{"name": n, "text": "t"} for n in ("builder", "reviewer", "scribe")],
+    )
+
+    assert _backend_kwargs(builder)["secret_grants"] == ["GITHUB_TOKEN"]
+    assert _backend_kwargs(reviewer)["secret_grants"] == []
+    assert "secret_grants" not in _backend_kwargs(scribe)
+    inputs = [builder, reviewer, scribe]
+    assert _persisted_roles_to_inputs(_to_persisted_roles(inputs)) == inputs
+
+
 def _project_with_mode(tmp_path: Path, mode: str):  # type: ignore[no-untyped-def]
     daemon = FleetDaemon(ProjectStore.open(tmp_path / "projects.db"))
     return daemon.projects.register(
