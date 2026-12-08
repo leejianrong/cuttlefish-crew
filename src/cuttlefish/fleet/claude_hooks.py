@@ -168,10 +168,12 @@ class ClaudeHooks:
         if reported:
             self._transcripts[project.id] = reported
         sid = _str(payload.get("session_id"))
-        if sid and await asyncio.to_thread(note_session_id, project.root, sid):
-            self._daemon.append_session_event(
-                project, AgentSessionLaunched(sid, "claude-code", "cleared")
-            )
+        if sid:
+            moved = await asyncio.to_thread(note_session_id, project.root, sid)
+            if moved:
+                self._daemon.append_session_event(
+                    project, AgentSessionLaunched(sid, "claude-code", "cleared")
+                )
         if event in ("UserPromptSubmit", "PreToolUse", "PostToolUse"):
             self._terminal_dialog.discard(project.id)
             self._activity[project.id] = ("busy", time.monotonic())
