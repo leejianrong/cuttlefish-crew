@@ -486,9 +486,23 @@ export interface SecretRow {
   kind: "credential" | "secret";
 }
 
+/** `?env=` for a named environment; the default one needs none. */
+export function envQuery(env?: string): string {
+  return env && env !== "default" ? `?env=${encodeURIComponent(env)}` : "";
+}
+
+export interface SecretVersion {
+  version: number;
+  /** Seconds since the epoch. */
+  at: number;
+}
+
 export interface ProjectSecrets {
   /** false when the daemon has no secrets key: nothing can be stored. */
   enabled: boolean;
+  /** The environment these rows are from, and every one the project has a secret in. */
+  environment: string;
+  environments: string[];
   /** true when the daemon holds each agent's API key itself (the credential broker). */
   broker: boolean;
   project: SecretRow[];
@@ -1230,8 +1244,32 @@ export class FleetClient {
     });
   }
 
-  listProjectSecrets(id: string): Promise<ProjectSecrets> {
-    return this.request(`/api/projects/${id}/secrets`);
+  listProjectSecrets(id: string, env?: string): Promise<ProjectSecrets> {
+    return this.request(`/api/projects/${id}/secrets${envQuery(env)}`);
+  }
+
+  /** A secret's versions, newest first. Never a value. */
+  secretHistory(
+    id: string,
+    name: string,
+    env?: string,
+  ): Promise<{ versions: SecretVersion[] }> {
+    return this.request(
+      `/api/projects/${id}/secrets/${encodeURIComponent(name)}/history${envQuery(env)}`,
+    );
+  }
+
+  /** Writes an earlier version as a new one. */
+  rollbackSecret(
+    id: string,
+    name: string,
+    version: number,
+    env?: string,
+  ): Promise<{ version: number }> {
+    return this.request(
+      `/api/projects/${id}/secrets/${encodeURIComponent(name)}/rollback${envQuery(env)}`,
+      { method: "POST", body: JSON.stringify({ version }) },
+    );
   }
 
   /** Stores `value` under `name` for this project, replacing any value. Never returned. */
@@ -1239,9 +1277,10 @@ export class FleetClient {
     id: string,
     name: string,
     value: string,
+    env?: string,
   ): Promise<{ name: string }> {
     return this.request(
-      `/api/projects/${id}/secrets/${encodeURIComponent(name)}`,
+      `/api/projects/${id}/secrets/${encodeURIComponent(name)}${envQuery(env)}`,
       {
         method: "PUT",
         body: JSON.stringify({ value }),
@@ -1249,9 +1288,13 @@ export class FleetClient {
     );
   }
 
-  deleteProjectSecret(id: string, name: string): Promise<{ name: string }> {
+  deleteProjectSecret(
+    id: string,
+    name: string,
+    env?: string,
+  ): Promise<{ name: string }> {
     return this.request(
-      `/api/projects/${id}/secrets/${encodeURIComponent(name)}`,
+      `/api/projects/${id}/secrets/${encodeURIComponent(name)}${envQuery(env)}`,
       {
         method: "DELETE",
       },

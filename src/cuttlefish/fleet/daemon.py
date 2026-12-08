@@ -119,6 +119,8 @@ from cuttlefish.requests import (
     unresolved,
 )
 from cuttlefish.secrets.store import (
+    DEFAULT_ENVIRONMENT,
+    LOCAL_ACTOR,
     SECRETS_KEY_ENV,
     SHARED_SCOPE,
     InvalidSecretsKeyError,
@@ -1214,20 +1216,31 @@ class FleetDaemon:
                 set(store.list_names(project.secrets_scope)) | set(store.list_names(SHARED_SCOPE))
             )
 
-    def list_secrets(self, project_id: str) -> dict[str, object]:
+    def list_secrets(
+        self, project_id: str, environment: str = DEFAULT_ENVIRONMENT
+    ) -> dict[str, object]:
         """The names set for a project and shared with every project, each marked ``credential``
         (a backend runs on it) or ``secret`` (the project's own). Never a value. ``broker`` says
         whether the credential broker (ADR-0031) is on, so a row can say who can see a key."""
         project = self._projects.get(project_id)
         broker = self.broker_enabled()
         if not self.secrets_enabled():
-            return {"enabled": False, "broker": broker, "project": [], "shared": []}
+            return {
+                "enabled": False,
+                "broker": broker,
+                "environment": environment,
+                "environments": [DEFAULT_ENVIRONMENT],
+                "project": [],
+                "shared": [],
+            }
         with self._secrets() as store:
             return {
                 "enabled": True,
                 "broker": broker,
-                "project": _secret_rows(store.list_names(project.secrets_scope)),
-                "shared": _secret_rows(store.list_names(SHARED_SCOPE)),
+                "environment": environment,
+                "environments": store.environments(project.secrets_scope),
+                "project": _secret_rows(store.list_names(project.secrets_scope, environment)),
+                "shared": _secret_rows(store.list_names(SHARED_SCOPE, environment)),
             }
 
     def list_shared_secrets(self) -> dict[str, object]:
@@ -1260,19 +1273,58 @@ class FleetDaemon:
             ],
         }
 
-    def set_secret(self, project_id: str | None, name: str, value: str) -> None:
+    def set_secret(
+        self,
+        project_id: str | None,
+        name: str,
+        value: str,
+        environment: str = DEFAULT_ENVIRONMENT,
+        actor: str = LOCAL_ACTOR,
+    ) -> None:
         """Store `value` under `name` for `project_id`, or for every project when it is ``None``.
         Raises ``ValueError`` for a bad name or value, ``SecretsUnavailableError`` without a key."""
         check_name(name)
         check_value(value)
         scope = SHARED_SCOPE if project_id is None else self._projects.get(project_id).secrets_scope
         with self._secrets() as store:
-            store.set(scope, name, value)
+            store.set(scope, name, value, environment, actor=actor)
 
-    def delete_secret(self, project_id: str | None, name: str) -> bool:
+    def delete_secret(
+        self,
+        project_id: str | None,
+        name: str,
+        environment: str = DEFAULT_ENVIRONMENT,
+        actor: str = LOCAL_ACTOR,
+    ) -> bool:
         scope = SHARED_SCOPE if project_id is None else self._projects.get(project_id).secrets_scope
         with self._secrets() as store:
-            return store.delete(scope, name)
+            return store.delete(scope, name, environment, actor=actor)
+
+    def secret_history(
+        self, project_id: str, name: str, environment: str = DEFAULT_ENVIRONMENT
+    ) -> list[dict[str, object]]:
+        """A secret's versions, newest first. Never a value."""
+        scope = self._projects.get(project_id).secrets_scope
+        with self._secrets() as store:
+            return [{"version": v, "at": at} for v, at in store.history(scope, name, environment)]
+
+    def rollback_secret(
+        self,
+        project_id: str,
+        name: str,
+        version: int,
+        environment: str = DEFAULT_ENVIRONMENT,
+        actor: str = LOCAL_ACTOR,
+    ) -> int:
+        """Write an earlier version as a new one; ``KeyError`` when there is no such version."""
+        scope = self._projects.get(project_id).secrets_scope
+        with self._secrets() as store:
+            return store.rollback(scope, name, version, environment, actor=actor)
+
+    def secrets_audit(self, limit: int = 50) -> list[dict[str, object]]:
+        """The newest audit lines, newest first: what happened to which name, by whom."""
+        with self._secrets() as store:
+            return store.audit_log(limit)
 
     def _append_for_team(self, team_id: str, payload: EventPayload) -> EpisodicEvent:
         return self._team_stores[team_id].append(team_id, payload)

@@ -62,6 +62,8 @@ def test_without_a_key_the_list_says_off_and_a_write_is_409_with_how_to_fix_it(
     assert client.get(f"/api/projects/{project}/secrets").json() == {
         "enabled": False,
         "broker": False,
+        "environment": "default",
+        "environments": ["default"],
         "project": [],
         "shared": [],
     }
@@ -80,6 +82,8 @@ def test_a_value_goes_in_and_never_comes_back(client: TestClient, tmp_path: Path
     assert listed.json() == {
         "enabled": True,
         "broker": False,
+        "environment": "default",
+        "environments": ["default"],
         "project": [{"name": "GITHUB_TOKEN", "kind": "secret"}],
         "shared": [],
     }
@@ -298,3 +302,38 @@ def test_the_lists_and_the_permissions_notes_say_whether_the_broker_is_on(
     assert "held by cuttlefish" in notes()["claude-code"]
     assert "can see the API key" not in notes()["claude-code"]
     assert "{key}" not in "".join(notes().values())
+
+
+def test_an_environment_is_its_own_list_and_history_and_rollback_work(
+    client: TestClient, tmp_path: Path, key: str
+) -> None:
+    project = _project(client, tmp_path)
+    url = f"/api/projects/{project}/secrets/DB_URL"
+    client.put(url, json={"value": "dev-one"})
+    client.put(url, json={"value": "dev-two"})
+    client.put(f"{url}?env=prod", json={"value": "prod-only"})
+    dev = client.get(f"/api/projects/{project}/secrets").json()
+    prod = client.get(f"/api/projects/{project}/secrets?env=prod").json()
+    assert dev["environments"] == ["default", "prod"] and prod["environment"] == "prod"
+    assert [row["name"] for row in dev["project"]] == ["DB_URL"]
+    versions = client.get(f"{url}/history").json()["versions"]
+    assert [v["version"] for v in versions] == [2, 1]
+    assert client.get(f"{url}/history?env=prod").json()["versions"][0]["version"] == 1
+    assert client.post(f"{url}/rollback", json={"version": 1}).json()["version"] == 3
+    assert client.post(f"{url}/rollback", json={"version": 9}).status_code == 404
+    assert client.post(f"{url}/rollback", json={"version": "1"}).status_code == 400
+    assert "dev-one" not in client.get(f"{url}/history").text
+
+
+def test_the_audit_route_names_who_without_a_value(
+    client: TestClient, tmp_path: Path, key: str
+) -> None:
+    project = _project(client, tmp_path)
+    client.put(f"/api/projects/{project}/secrets/TOKEN", json={"value": VALUE})
+    client.delete(f"/api/projects/{project}/secrets/TOKEN")
+    lines = client.get("/api/secrets/audit").json()["lines"]
+    assert [(line["event"], line["actor"]) for line in lines] == [
+        ("delete", "person:owner"),
+        ("set", "person:owner"),
+    ]
+    assert VALUE not in json.dumps(lines)

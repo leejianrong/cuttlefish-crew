@@ -1,7 +1,7 @@
 // Unit: the Secrets tab's name and value checks and wording (secrets.ts).
 
 import { describe, expect, it } from "vitest";
-import { FleetApiError, type ProjectSummary } from "./api";
+import { envQuery, FleetApiError, type ProjectSummary } from "./api";
 import {
   credentialNote,
   listNames,
@@ -97,5 +97,14 @@ describe("shared secret wording", () => {
     expect(overrideTag([])).toBeNull();
     expect(overrideTag(["demo-app"])).toBe("Overridden in 1 project: demo-app");
     expect(overrideTag(["a", "b"])).toBe("Overridden in 2 projects: a and b");
+  });
+});
+
+describe("envQuery", () => {
+  it("is empty for the default environment and a query for a named one", () => {
+    expect(envQuery()).toBe("");
+    expect(envQuery("default")).toBe("");
+    expect(envQuery("prod")).toBe("?env=prod");
+    expect(envQuery("a b")).toBe("?env=a%20b");
   });
 });
