@@ -101,6 +101,14 @@ worktree; nothing is forced. The branch stays unless you ask for
 `--delete-branch` (the page has a checkbox), and then only a merged branch goes: an unmerged one is kept and the
 answer says so. The page's route is `POST /api/projects/{id}/goal/worktree/remove` (Admin tier).
 
+## GitLab, Gitea and Forgejo
+
+**Open a pull request** uses the CLI for the forge your `origin` points at, with your own login: `gh` for GitHub,
+`glab` for GitLab (a merge request) and `tea` for Gitea and Forgejo, including Codeberg. The host name picks it. For a
+self-hosted forge whose host says none of those, set `CUTTLEFISH_FORGE` to `github`, `gitlab`, `gitea` or `forgejo` in
+the daemon's environment. The pull request's status strip and feedback card still read GitHub only, so on the other
+forges they say there is nothing to show.
+
 ## See the pull request's state
 
 Once a pull request is open, the status strip on the project's Overview says what it is doing: open, draft, merged or
