@@ -4,6 +4,7 @@
   import { FitAddon } from "@xterm/addon-fit";
   import "@xterm/xterm/css/xterm.css";
   import type { FleetClient } from "../api";
+  import { enrolPasskey, passkeysAvailable, shellTicket } from "../passkey";
   import type { SocketLike } from "../relay";
   import {
     KEY_ROW,
@@ -161,7 +162,48 @@
     }
   }
 
-  function connect() {
+  // A shell needs a passkey tap first (CUT-318). `enrol` shows the one-time setup when none exists.
+  let enrol = $state(false);
+  let enrolCode = $state("");
+  let stepUpError = $state<string | null>(null);
+
+  async function openShell() {
+    stepUpError = null;
+    closed = null;
+    if (!passkeysAvailable()) {
+      stepUpError =
+        "A passkey needs an https page (for example Tailscale https) or localhost. This page is on plain http, so the shell stays closed.";
+      status = "closed";
+      return;
+    }
+    status = "connecting";
+    try {
+      const { registered, required } = await client.stepUpStatus();
+      if (required && registered === 0) {
+        enrol = true;
+        status = "idle";
+        return;
+      }
+      connect(required ? await shellTicket(client) : undefined);
+    } catch (error) {
+      stepUpError = error instanceof Error ? error.message : "The passkey was not accepted.";
+      status = "closed";
+    }
+  }
+
+  async function addFirstPasskey() {
+    stepUpError = null;
+    try {
+      await enrolPasskey(client, { code: enrolCode });
+      enrol = false;
+      enrolCode = "";
+      await openShell();
+    } catch (error) {
+      stepUpError = error instanceof Error ? error.message : "The passkey was not added.";
+    }
+  }
+
+  function connect(ticket?: string) {
     const terminal = ensureTerminal();
     if (!terminal || !fit) return;
     disconnect();
@@ -177,7 +219,7 @@
     const ws = client.openTerminal(projectId);
     ws.binaryType = "arraybuffer";
     socket = ws;
-    ws.onopen = () => ws.send(authMessage(client.token, terminal.cols, terminal.rows, kind));
+    ws.onopen = () => ws.send(authMessage(client.token, terminal.cols, terminal.rows, kind, ticket));
     ws.onmessage = (event) => {
       if (typeof event.data === "string") {
         if ((JSON.parse(event.data) as { type?: string }).type === "ready") {
@@ -219,7 +261,12 @@
   // Connect when the tab is first shown, and again if it is shown for another project. A hidden
   // panel has no size to fit, so nothing is opened before then.
   $effect(() => {
-    if (active && host && connectedFor !== `${projectId}:${kind}`) connect();
+    if (active && host && connectedFor !== `${projectId}:${kind}`) {
+      if (kind === "shell") {
+        connectedFor = `${projectId}:${kind}`;
+        void openShell();
+      } else connect();
+    }
     else if (active) queueMicrotask(refit);
   });
 
@@ -264,7 +311,10 @@
   $effect(() => {
     if (client === lastClient) return;
     lastClient = client;
-    if (active && (closed?.kind === "unauthorised" || closed?.kind === "lost")) connect();
+    if (active && (closed?.kind === "unauthorised" || closed?.kind === "lost")) {
+      if (kind === "shell") void openShell();
+      else connect();
+    }
   });
 
   $effect(() => {
@@ -325,6 +375,28 @@
     </div>
   </div>
 
+  {#if enrol}
+    <div class="notice" data-testid="passkey-setup">
+      <p class="body-medium">
+        A shell needs a passkey. Enter the code printed in the terminal where
+        <code>cuttlefish serve</code> runs, then confirm with your fingerprint, face or PIN.
+      </p>
+      <label class="field">
+        <span class="field-label">Code from the PC</span>
+        <input bind:value={enrolCode} autocomplete="off" spellcheck="false" />
+      </label>
+      <button class="btn btn-filled" disabled={!enrolCode.trim()} onclick={addFirstPasskey}>
+        Add this device's passkey
+      </button>
+    </div>
+  {/if}
+  {#if stepUpError}
+    <div class="notice" role="alert" data-testid="stepup-error">
+      <p class="body-medium">{stepUpError}</p>
+      <button class="btn btn-tonal" onclick={openShell}>Try again</button>
+    </div>
+  {/if}
+
   {#if closed}
     <div class="notice" role="alert">
       <p class="body-medium">{closed.text}</p>
@@ -333,7 +405,9 @@
           Start the agent session
         </button>
       {:else if closed.kind !== "unauthorised"}
-        <button class="btn btn-tonal" onclick={connect}>Reconnect</button>
+        <button class="btn btn-tonal" onclick={() => (kind === "shell" ? openShell() : connect())}>
+          {kind === "shell" ? "Open the shell again" : "Reconnect"}
+        </button>
       {/if}
     </div>
   {/if}
