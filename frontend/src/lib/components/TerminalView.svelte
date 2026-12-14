@@ -15,6 +15,18 @@
     type TerminalKind,
   } from "../terminal";
   import { TERMINAL_COMMAND_NOTE } from "../agentsession";
+  import {
+    RECENT_KEY,
+    SAVED_KEY,
+    loadList,
+    pushRecent,
+    saveList,
+    spend,
+    tapMod,
+    toggleSaved,
+    withMods,
+    type Mod,
+  } from "../shellbar";
   import { keyboardOpen, screenHeight } from "../terminallayout";
   import {
     TERMINAL_THEME_CHOICES,
@@ -108,7 +120,13 @@
     fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
-    term.onData((data) => send(encoder.encode(data)));
+    term.onData((data) => {
+      send(encoder.encode(withMods(data, ctrl !== "off", alt !== "off")));
+      if (data.length === 1) {
+        ctrl = spend(ctrl);
+        alt = spend(alt);
+      }
+    });
     observer = new ResizeObserver(() => refit());
     observer.observe(host);
     return term;
@@ -209,6 +227,49 @@
     } finally {
       starting = false;
     }
+  }
+
+  // Sticky Ctrl/Alt for a phone keyboard that has neither (CUT-317): a tap arms for the next
+  // key, a quick second tap locks. History and saved commands live in this browser.
+  let ctrl = $state<Mod>("off");
+  let alt = $state<Mod>("off");
+  let lastTap = 0;
+  let recent = $state(loadList(RECENT_KEY));
+  let saved = $state(loadList(SAVED_KEY));
+  let draft = $state("");
+  let listOpen = $state(false);
+
+  function tap(which: "ctrl" | "alt") {
+    const now = Date.now();
+    const next = tapMod(which === "ctrl" ? ctrl : alt, now - lastTap);
+    lastTap = now;
+    if (which === "ctrl") ctrl = next;
+    else alt = next;
+    term?.focus();
+  }
+
+  function sendLine() {
+    const line = draft.trim();
+    if (!line) return;
+    send(encoder.encode(line + "\r"));
+    recent = pushRecent(recent, line);
+    saveList(RECENT_KEY, recent);
+    draft = "";
+    listOpen = false;
+  }
+
+  function pick(command: string) {
+    draft = command; // pasted, never run: Enter is the person's own
+    listOpen = false;
+  }
+
+  function star(command: string) {
+    saved = toggleSaved(saved, command);
+    saveList(SAVED_KEY, saved);
+  }
+
+  function modLabel(name: string, state: Mod): string {
+    return state === "locked" ? `${name} 🔒` : name;
   }
 
   function press(sequence: string) {
@@ -360,12 +421,75 @@
   ></div>
 
   <div class="keys" bind:this={keys} role="toolbar" aria-label="Keys a phone keyboard lacks">
+    {#if kind === "shell"}
+      <button
+        type="button"
+        class="key"
+        class:on={ctrl !== "off"}
+        aria-pressed={ctrl !== "off"}
+        aria-label="Control, sticky: tap for the next key, double-tap to lock"
+        onclick={() => tap("ctrl")}>{modLabel("Ctrl", ctrl)}</button
+      >
+      <button
+        type="button"
+        class="key"
+        class:on={alt !== "off"}
+        aria-pressed={alt !== "off"}
+        aria-label="Alt, sticky: tap for the next key, double-tap to lock"
+        onclick={() => tap("alt")}>{modLabel("Alt", alt)}</button
+      >
+    {/if}
     {#each KEY_ROW as key (key.label)}
       <button type="button" class="key" aria-label={key.aria} onclick={() => press(key.send)}>
         {key.label}
       </button>
     {/each}
   </div>
+
+  {#if kind === "shell"}
+    <form
+      class="cmdbar"
+      data-testid="command-bar"
+      onsubmit={(e) => {
+        e.preventDefault();
+        sendLine();
+      }}
+    >
+      <input
+        class="mono"
+        bind:value={draft}
+        placeholder="Type a command"
+        aria-label="Command to send to the shell"
+        autocapitalize="off"
+        autocomplete="off"
+        autocorrect="off"
+        spellcheck="false"
+      />
+      <button type="button" class="btn btn-text" onclick={() => (listOpen = !listOpen)}>
+        History
+      </button>
+      <button type="submit" class="btn btn-filled" disabled={!draft.trim()}>Send</button>
+    </form>
+    {#if listOpen}
+      <ul class="history" data-testid="command-history">
+        {#each saved as command (command)}
+          <li>
+            <button type="button" class="pick mono" onclick={() => pick(command)}>{command}</button>
+            <button type="button" class="star on" aria-label="Unsave {command}" onclick={() => star(command)}>★</button>
+          </li>
+        {/each}
+        {#each recent.filter((c) => !saved.includes(c)) as command (command)}
+          <li>
+            <button type="button" class="pick mono" onclick={() => pick(command)}>{command}</button>
+            <button type="button" class="star" aria-label="Save {command}" onclick={() => star(command)}>☆</button>
+          </li>
+        {/each}
+        {#if saved.length === 0 && recent.length === 0}
+          <li class="body-small muted">Nothing yet. Commands you send appear here.</li>
+        {/if}
+      </ul>
+    {/if}
+  {/if}
 </section>
 
 <style>
@@ -568,6 +692,76 @@
     color: var(--md-sys-color-on-surface);
     font: inherit;
     cursor: pointer;
+  }
+
+  .key.on {
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+  }
+
+  .cmdbar {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    align-items: center;
+  }
+
+  .cmdbar input {
+    flex: 1;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: 0 0.75rem;
+    border: 1px solid var(--md-sys-color-outline);
+    border-radius: var(--md-sys-shape-corner-small, 8px);
+    background: var(--md-sys-color-surface-container-lowest);
+    color: var(--md-sys-color-on-surface);
+    font-size: 16px; /* 16px or more, or iOS zooms the page on focus */
+  }
+
+  .cmdbar .btn {
+    flex: none;
+  }
+
+  .history {
+    list-style: none;
+    margin: 0.5rem 0 0;
+    padding: 0.25rem 0.5rem;
+    max-height: 14rem;
+    overflow-y: auto;
+    border-radius: var(--md-sys-shape-corner-medium, 12px);
+    background: var(--md-sys-color-surface-container-low);
+  }
+
+  .history li {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  }
+
+  .pick {
+    flex: 1;
+    min-height: 2.75rem;
+    text-align: left;
+    background: none;
+    border: 0;
+    color: var(--md-sys-color-on-surface);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+
+  .star {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    background: none;
+    border: 0;
+    font-size: 1.25rem;
+    color: var(--md-sys-color-on-surface-variant);
+    cursor: pointer;
+  }
+
+  .star.on {
+    color: var(--md-sys-color-primary);
   }
 
   .key:focus-visible {
