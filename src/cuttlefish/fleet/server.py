@@ -31,9 +31,11 @@ import contextlib
 import dataclasses
 import json
 import logging
+import os
 import secrets
 import signal
 import socket
+import time
 from collections.abc import Awaitable, Callable, Collection, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -352,6 +354,18 @@ def _mode_from(value: Any) -> str:
     if value not in MODES:
         raise HTTPException(400, f"'mode' must be one of {', '.join(MODES)}")
     return str(value)
+
+
+def _shell_limits() -> tuple[float, float]:
+    """The shell's idle and hard-cap seconds, from the environment (defaults 10 min and 1 h)."""
+
+    def seconds(name: str, default: float) -> float:
+        try:
+            return max(1.0, float(os.environ.get(name, default)))
+        except ValueError:
+            return default
+
+    return seconds("CUTTLEFISH_SHELL_IDLE_S", 600.0), seconds("CUTTLEFISH_SHELL_MAX_S", 3600.0)
 
 
 def _terminal_command_from(value: Any) -> str | None:
@@ -1855,16 +1869,33 @@ def create_app(
             await websocket.close(code=4404, reason=str(exc)[:120])
             return
         await websocket.send_text(json.dumps({"type": "ready"}))
+        opened = time.monotonic()
+        last_input = opened
+
+        async def watchdog() -> str:
+            """A shell closes after ``CUTTLEFISH_SHELL_IDLE_S`` without input from the person and
+            at ``CUTTLEFISH_SHELL_MAX_S`` whatever they do (CUT-318). Output does not count as
+            activity: a forgotten ``tail -f`` must not keep a shell open."""
+            idle_s, cap_s = _shell_limits()
+            while True:
+                now = time.monotonic()
+                if now - opened >= cap_s:
+                    return "cap"
+                if now - last_input >= idle_s:
+                    return "idle"
+                await asyncio.sleep(min(1.0, cap_s - (now - opened), idle_s - (now - last_input)))
 
         async def to_client() -> None:
             async for chunk in attach.read():
                 await websocket.send_bytes(chunk)
 
         async def from_client() -> None:
+            nonlocal last_input
             while True:
                 message = await websocket.receive()
                 if message["type"] == "websocket.disconnect":
                     return
+                last_input = time.monotonic()
                 if message.get("bytes") is not None:
                     await attach.write(message["bytes"])
                 elif message.get("text"):
@@ -1875,17 +1906,40 @@ def create_app(
                     if isinstance(control, dict) and control.get("type") == "resize":
                         attach.resize(_int(control.get("cols"), 120), _int(control.get("rows"), 32))
 
-        pumps = [asyncio.create_task(to_client()), asyncio.create_task(from_client())]
+        pumps: list[asyncio.Task[Any]] = [
+            asyncio.create_task(to_client()),
+            asyncio.create_task(from_client()),
+        ]
+        guard = asyncio.create_task(watchdog()) if kind == "shell" else None
+        device = first.get("device") if isinstance(first.get("device"), str) else "local"
+        if guard:
+            _LOG.info("shell opened: project=%s device=%s", project_id, device)
+        reason = "closed"
         try:
-            await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(
+                [*pumps, *([guard] if guard else [])], return_when=asyncio.FIRST_COMPLETED
+            )
+            if guard and guard.done():
+                reason = guard.result()
+                with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+                    await websocket.send_text(json.dumps({"type": "closed", "reason": reason}))
         finally:
+            if guard:
+                _LOG.info(
+                    "shell closed: project=%s device=%s reason=%s seconds=%d",
+                    project_id, device, reason, time.monotonic() - opened,
+                )  # fmt: skip
+                pumps.append(guard)
             for task in pumps:
                 task.cancel()
             await asyncio.gather(*pumps, return_exceptions=True)
             await attach.close()
             # Already closed by the peer, or by uvicorn at shutdown (Ctrl-C with a browser open).
             with contextlib.suppress(RuntimeError, WebSocketDisconnect):
-                await websocket.close()
+                if reason in ("idle", "cap"):
+                    await websocket.close(code=4408, reason=f"shell closed: {reason}")
+                else:
+                    await websocket.close()
 
     @app.post("/api/projects/{project_id}/steer")
     async def steer_project(project_id: str, request: Request) -> dict[str, Any]:

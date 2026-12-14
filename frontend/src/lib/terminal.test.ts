@@ -62,6 +62,11 @@ describe("KEY_ROW", () => {
 });
 
 describe("describeClose", () => {
+  it("says why the daemon closed a shell on its own", () => {
+    expect(describeClose(4408, "shell closed: idle", "shell").text).toContain("idle");
+    expect(describeClose(4408, "shell closed: cap", "shell").text).toContain("time limit");
+  });
+
   it("names the daemon's own codes", () => {
     expect(describeClose(4401, "not authorised").kind).toBe("unauthorised");
     const denied = describeClose(4403, "This device is paired as approve and this needs terminal.");
