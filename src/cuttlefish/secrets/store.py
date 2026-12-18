@@ -17,9 +17,11 @@ precedence itself.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
@@ -38,6 +40,10 @@ SHARED_SCOPE = "*"
 DEFAULT_PROJECT = "default"
 
 SECRETS_KEY_ENV = "CUTTLEFISH_SECRETS_KEY"
+
+#: The environment every secret belongs to unless one is named (ADR-0058).
+DEFAULT_ENVIRONMENT = "default"
+_ENVIRONMENT = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 
 #: A secret becomes an environment variable, so its name is one: capitals, digits and underscores.
 _NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
@@ -61,6 +67,15 @@ def check_name(name: str) -> None:
         )
 
 
+def check_environment(environment: str) -> None:
+    """Raise ``ValueError`` when an environment name is not lowercase letters, digits, - or _."""
+    if _ENVIRONMENT.fullmatch(environment) is None:
+        raise ValueError(
+            "an environment's name is lowercase letters, digits, - and _, at most 32 characters, "
+            "like prod"
+        )
+
+
 def check_value(value: str) -> None:
     """Raise ``ValueError`` when a secret's value is empty or too long, or return."""
     if not value:
@@ -72,19 +87,26 @@ def check_value(value: str) -> None:
 class SecretsResolver(Protocol):
     """What a delegation needs of a secrets store: look names up, and close."""
 
-    def resolve(self, project: str, names: Sequence[str]) -> dict[str, str]: ...
+    def resolve(
+        self, project: str, names: Sequence[str], environment: str = DEFAULT_ENVIRONMENT
+    ) -> dict[str, str]: ...
 
     def close(self) -> None: ...
 
 
 _CREATE_TABLE = """
-CREATE TABLE IF NOT EXISTS secrets (
+CREATE TABLE IF NOT EXISTS secret_versions (
     scope TEXT NOT NULL,
+    environment TEXT NOT NULL,
     name TEXT NOT NULL,
+    version INTEGER NOT NULL,
     ciphertext BLOB NOT NULL,
-    PRIMARY KEY (scope, name)
+    created_at REAL NOT NULL,
+    PRIMARY KEY (scope, environment, name, version)
 )
 """
+
+_LEGACY_TABLE = "secrets"
 
 
 class MissingSecretsKeyError(RuntimeError):
@@ -118,7 +140,57 @@ class SecretsStore:
             raise InvalidSecretsKeyError(f"{SECRETS_KEY_ENV} is not a valid Fernet key") from exc
         self._conn = connection
         self._conn.execute(_CREATE_TABLE)
+        self._migrate_legacy()
         self._conn.commit()
+
+    def _migrate_legacy(self) -> None:
+        """Move an ADR-0006 ``secrets`` table into version 1 of the default environment, each value
+        re-wrapped with its context (ADR-0058). The old table is renamed, not dropped."""
+        has_legacy = self._conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (_LEGACY_TABLE,)
+        ).fetchone()
+        if has_legacy is None:
+            return
+        rows = self._conn.execute("SELECT scope, name, ciphertext FROM secrets").fetchall()
+        for scope, name, ciphertext in rows:
+            value = self._fernet.decrypt(ciphertext).decode("utf-8")
+            self._insert(scope, DEFAULT_ENVIRONMENT, name, 1, value)
+        self._conn.execute("ALTER TABLE secrets RENAME TO secrets_v1_migrated")
+
+    def _wrap(self, scope: str, environment: str, name: str, version: int, value: str) -> bytes:
+        context = f"{scope}\x1f{environment}\x1f{name}\x1f{version}"
+        return self._fernet.encrypt(json.dumps({"c": context, "v": value}).encode("utf-8"))
+
+    def _unwrap(
+        self, ciphertext: bytes, scope: str, environment: str, name: str, version: int
+    ) -> str:
+        envelope = json.loads(self._fernet.decrypt(ciphertext).decode("utf-8"))
+        if envelope["c"] != f"{scope}\x1f{environment}\x1f{name}\x1f{version}":
+            raise ValueError("a secret's ciphertext does not belong to this row")
+        value: str = envelope["v"]
+        return value
+
+    def _insert(self, scope: str, environment: str, name: str, version: int, value: str) -> None:
+        self._conn.execute(
+            "INSERT INTO secret_versions "
+            "(scope, environment, name, version, ciphertext, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                scope,
+                environment,
+                name,
+                version,
+                self._wrap(scope, environment, name, version, value),
+                time.time(),
+            ),
+        )
+
+    def _latest(self, scope: str, environment: str, name: str) -> int | None:
+        row = self._conn.execute(
+            "SELECT MAX(version) FROM secret_versions "
+            "WHERE scope = ? AND environment = ? AND name = ?",
+            (scope, environment, name),
+        ).fetchone()
+        return None if row is None or row[0] is None else int(row[0])
 
     @classmethod
     def open(cls, path: Path, *, key: str | None = None) -> SecretsStore:
@@ -130,55 +202,95 @@ class SecretsStore:
     def close(self) -> None:
         self._conn.close()
 
-    def set(self, scope: str, name: str, value: str) -> None:
-        """Encrypt and store `value` under `scope`/`name`, replacing any prior value."""
-        ciphertext = self._fernet.encrypt(value.encode("utf-8"))
-        self._conn.execute(
-            "INSERT INTO secrets (scope, name, ciphertext) VALUES (?, ?, ?) "
-            "ON CONFLICT (scope, name) DO UPDATE SET ciphertext = excluded.ciphertext",
-            (scope, name, ciphertext),
-        )
+    def set(self, scope: str, name: str, value: str, environment: str = DEFAULT_ENVIRONMENT) -> int:
+        """Encrypt and store `value` as the next version of `scope`/`environment`/`name`."""
+        check_environment(environment)
+        version = (self._latest(scope, environment, name) or 0) + 1
+        self._insert(scope, environment, name, version, value)
         self._conn.commit()
+        return version
 
-    def get(self, scope: str, name: str) -> str | None:
-        """`scope`/`name`'s decrypted value, or `None` if it isn't set."""
+    def get(self, scope: str, name: str, environment: str = DEFAULT_ENVIRONMENT) -> str | None:
+        """The newest decrypted value, or `None` if it isn't set."""
+        version = self._latest(scope, environment, name)
+        return None if version is None else self.get_version(scope, name, version, environment)
+
+    def get_version(
+        self, scope: str, name: str, version: int, environment: str = DEFAULT_ENVIRONMENT
+    ) -> str | None:
         row = self._conn.execute(
-            "SELECT ciphertext FROM secrets WHERE scope = ? AND name = ?", (scope, name)
+            "SELECT ciphertext FROM secret_versions "
+            "WHERE scope = ? AND environment = ? AND name = ? AND version = ?",
+            (scope, environment, name, version),
         ).fetchone()
         if row is None:
             return None
-        return self._fernet.decrypt(row[0]).decode("utf-8")
+        return self._unwrap(row[0], scope, environment, name, version)
 
-    def delete(self, scope: str, name: str) -> bool:
-        """Remove `scope`/`name`. Returns whether anything was actually deleted."""
+    def history(
+        self, scope: str, name: str, environment: str = DEFAULT_ENVIRONMENT
+    ) -> list[tuple[int, float]]:
+        """``(version, created_at)`` newest first -- never values."""
         cursor = self._conn.execute(
-            "DELETE FROM secrets WHERE scope = ? AND name = ?", (scope, name)
+            "SELECT version, created_at FROM secret_versions "
+            "WHERE scope = ? AND environment = ? AND name = ? ORDER BY version DESC",
+            (scope, environment, name),
+        )
+        return [(int(row[0]), float(row[1])) for row in cursor]
+
+    def rollback(
+        self, scope: str, name: str, version: int, environment: str = DEFAULT_ENVIRONMENT
+    ) -> int:
+        """Write version `version`'s value as a new version; later versions are kept."""
+        value = self.get_version(scope, name, version, environment)
+        if value is None:
+            raise KeyError(f"{name} has no version {version}")
+        return self.set(scope, name, value, environment)
+
+    def delete(self, scope: str, name: str, environment: str = DEFAULT_ENVIRONMENT) -> bool:
+        """Remove every version of `scope`/`environment`/`name`. Returns whether anything went."""
+        cursor = self._conn.execute(
+            "DELETE FROM secret_versions WHERE scope = ? AND environment = ? AND name = ?",
+            (scope, environment, name),
         )
         self._conn.commit()
         return cursor.rowcount > 0
 
-    def list_names(self, scope: str) -> list[str]:
-        """Every name set in `scope` -- never values, for an operator inspecting
-        what's there without needing to decrypt anything."""
+    def list_names(self, scope: str, environment: str = DEFAULT_ENVIRONMENT) -> list[str]:
+        """Every name set in `scope`/`environment` -- never values."""
         cursor = self._conn.execute(
-            "SELECT name FROM secrets WHERE scope = ? ORDER BY name", (scope,)
+            "SELECT DISTINCT name FROM secret_versions WHERE scope = ? AND environment = ? "
+            "ORDER BY name",
+            (scope, environment),
         )
         return [row[0] for row in cursor]
 
-    def resolve(self, project: str, names: Sequence[str]) -> dict[str, str]:
-        """`name -> value` for every one of `names` found in `project`'s own scope
-        or, failing that, :data:`SHARED_SCOPE` -- a name found in neither is simply
-        absent from the result, not an error. Whether an absent *declared* name
-        should fail a task closed is the caller's call (`cuttlefish.cli`), not this
-        store's -- it only ever reports what it actually has.
-        """
+    def environments(self, scope: str) -> list[str]:
+        """The environments that hold at least one secret in `scope`, `default` first."""
+        cursor = self._conn.execute(
+            "SELECT DISTINCT environment FROM secret_versions WHERE scope = ?", (scope,)
+        )
+        found = {row[0] for row in cursor} | {DEFAULT_ENVIRONMENT}
+        return [DEFAULT_ENVIRONMENT, *sorted(found - {DEFAULT_ENVIRONMENT})]
+
+    def resolve(
+        self, project: str, names: Sequence[str], environment: str = DEFAULT_ENVIRONMENT
+    ) -> dict[str, str]:
+        """`name -> value` for every one of `names` found, looking in order at the project's
+        `environment`, the project's default, the shared `environment`, the shared default. A name
+        found nowhere is absent, not an error; whether that fails a task is the caller's call."""
+        order: list[tuple[str, str]] = []
+        for scope in (project, SHARED_SCOPE):
+            for env in (environment, DEFAULT_ENVIRONMENT):
+                if (scope, env) not in order:
+                    order.append((scope, env))
         resolved: dict[str, str] = {}
         for name in names:
-            value = self.get(project, name)
-            if value is None and project != SHARED_SCOPE:
-                value = self.get(SHARED_SCOPE, name)
-            if value is not None:
-                resolved[name] = value
+            for scope, env in order:
+                value = self.get(scope, name, env)
+                if value is not None:
+                    resolved[name] = value
+                    break
         return resolved
 
 
@@ -190,13 +302,15 @@ class LayeredSecrets:
     def __init__(self, *stores: SecretsStore) -> None:
         self._stores = stores
 
-    def resolve(self, project: str, names: Sequence[str]) -> dict[str, str]:
+    def resolve(
+        self, project: str, names: Sequence[str], environment: str = DEFAULT_ENVIRONMENT
+    ) -> dict[str, str]:
         resolved: dict[str, str] = {}
         for store in self._stores:
             missing = [name for name in names if name not in resolved]
             if not missing:
                 break
-            resolved.update(store.resolve(project, missing))
+            resolved.update(store.resolve(project, missing, environment))
         return resolved
 
     def close(self) -> None:

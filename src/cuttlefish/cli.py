@@ -31,6 +31,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from collections.abc import Coroutine
 from datetime import UTC, datetime
@@ -91,6 +92,9 @@ from cuttlefish.secrets.store import (
     SecretsStore,
     generate_key,
 )
+from cuttlefish.secrets.transfer import FORMATS as SECRET_FORMATS
+from cuttlefish.secrets.transfer import dump as dump_secrets
+from cuttlefish.secrets.transfer import parse as parse_secrets
 from cuttlefish.sessions import SessionManager, Tmux, agent_env, default_socket, worktree
 from cuttlefish.sessions.manager import read_goal
 from cuttlefish.steering import (
@@ -594,28 +598,52 @@ def _secrets(args: argparse.Namespace) -> int:
 
     store = _open_secrets_store_or_exit()
     scope = SHARED_SCOPE if args.shared else args.project
+    env = args.env
     try:
         if args.secrets_command == "set":
-            store.set(scope, args.name, _read_secret_value(args.name))
-            print(f"cuttlefish: set {args.name!r} for scope {scope!r}")
+            version = store.set(scope, args.name, _read_secret_value(args.name), env)
+            print(f"cuttlefish: set {args.name!r} for scope {scope!r} ({env}, version {version})")
+            return EXIT_OK
+        if args.secrets_command == "history":
+            for version, created in store.history(scope, args.name, env):
+                print(f"{version}\t{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(created))}")
+            return EXIT_OK
+        if args.secrets_command == "rollback":
+            version = store.rollback(scope, args.name, args.version, env)
+            print(f"cuttlefish: {args.name!r} is now version {version} (a copy of {args.version})")
+            return EXIT_OK
+        if args.secrets_command == "import":
+            text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text()
+            found = parse_secrets(text, args.format)
+            for name, secret in found.items():
+                store.set(scope, name, secret, env)
+            print(f"cuttlefish: imported {len(found)} secrets into {scope!r} ({env})")
+            return EXIT_OK
+        if args.secrets_command == "export":
+            names = store.list_names(scope, env)
+            values = {n: v for n in names if (v := store.get(scope, n, env)) is not None}
+            print(dump_secrets(values, args.format), end="")
             return EXIT_OK
         if args.secrets_command == "get":
-            value = store.get(scope, args.name)
+            value = store.get(scope, args.name, env)
             if value is None:
                 print(f"cuttlefish: no secret {args.name!r} in scope {scope!r}", file=sys.stderr)
                 return EXIT_TASK_FAILED
             print(value)
             return EXIT_OK
         if args.secrets_command == "delete":
-            if not store.delete(scope, args.name):
+            if not store.delete(scope, args.name, env):
                 print(f"cuttlefish: no secret {args.name!r} in scope {scope!r}", file=sys.stderr)
                 return EXIT_TASK_FAILED
             print(f"cuttlefish: deleted {args.name!r} from scope {scope!r}")
             return EXIT_OK
         # args.secrets_command == "list"
-        for name in store.list_names(scope):
+        for name in store.list_names(scope, env):
             print(name)
         return EXIT_OK
+    except (KeyError, ValueError) as exc:
+        print(f"cuttlefish: {exc}", file=sys.stderr)
+        return EXIT_TASK_FAILED
     finally:
         store.close()
 
@@ -1630,17 +1658,37 @@ def build_parser() -> argparse.ArgumentParser:
         scope.add_argument("--project", help="The project scope")
         scope.add_argument("--shared", action="store_true", help="The shared scope")
         p.add_argument("name", help="The secret's name, e.g. HUGGINGFACE_TOKEN")
+        p.add_argument("--env", default="default", help="The environment (default: default)")
 
     _add_scope_and_name(
         secrets_sub.add_parser("set", help="Set a secret's value (prompted, or read from stdin)")
     )
     _add_scope_and_name(secrets_sub.add_parser("get", help="Print a secret's value"))
-    _add_scope_and_name(secrets_sub.add_parser("delete", help="Delete a secret"))
+    _add_scope_and_name(secrets_sub.add_parser("delete", help="Delete a secret, every version"))
+    _add_scope_and_name(
+        secrets_sub.add_parser("history", help="List a secret's versions (never values)")
+    )
+    for verb, text in (
+        ("import", "Import NAME=value pairs from a file"),
+        ("export", "Print every value"),
+    ):
+        bulk = secrets_sub.add_parser(verb, help=text)
+        bulk_scope = bulk.add_mutually_exclusive_group(required=True)
+        bulk_scope.add_argument("--project", help="The project scope")
+        bulk_scope.add_argument("--shared", action="store_true", help="The shared scope")
+        bulk.add_argument("--env", default="default", help="The environment (default: default)")
+        bulk.add_argument("--format", choices=SECRET_FORMATS, default="dotenv")
+        if verb == "import":
+            bulk.add_argument("file", help="The file to read, or - for stdin")
+    rollback_parser = secrets_sub.add_parser("rollback", help="Restore an earlier version")
+    _add_scope_and_name(rollback_parser)
+    rollback_parser.add_argument("version", type=int, help="The version to restore")
 
     list_parser = secrets_sub.add_parser("list", help="List a scope's secret names (never values)")
     list_scope = list_parser.add_mutually_exclusive_group(required=True)
     list_scope.add_argument("--project", help="The project scope")
     list_scope.add_argument("--shared", action="store_true", help="The shared scope")
+    list_parser.add_argument("--env", default="default", help="The environment (default: default)")
 
     init_parser = subparsers.add_parser(
         "init", help="Guided first-run setup: check prerequisites, register this repo"

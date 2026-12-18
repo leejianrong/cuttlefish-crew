@@ -1,6 +1,6 @@
 # ADR-0006: Project-scoped secrets are an encrypted-at-rest store, injected at delegation time — no broker yet
 
-- Status: Accepted
+- Status: Accepted; extended in part by ADR-0058 (environments, versions, bound ciphertext)
 - Date: 2026-09-20
 - Deciders: Jian
 
