@@ -108,14 +108,13 @@ export function lastRun(
     ? Math.max(1, Math.round((last - first) / 60000))
     : 1;
 
-  const totals = Object.values(usage);
-  const costs = totals.map((u) => u.cost_usd).filter((c): c is number => c !== null);
+  const { tokens, cost_usd } = usageTotals(usage);
   return {
     outcome,
     files: paths.size,
     minutes,
-    tokens: totals.reduce((sum, u) => sum + u.tokens, 0),
-    cost_usd: costs.length > 0 ? costs.reduce((sum, c) => sum + c, 0) : null,
+    tokens,
+    cost_usd,
     failures,
     retry,
     answers: [...said].map(([role, text]) => ({ role, text })),
@@ -147,6 +146,24 @@ export function runHeading(run: LastRun): string {
       : "The last run was stopped";
 }
 
+/** Every role's tokens added up, and its cost when any role reported one (Codex reports none). */
+export function usageTotals(usage: Record<string, RoleUsage> | undefined): {
+  tokens: number;
+  cost_usd: number | null;
+} {
+  const totals = Object.values(usage ?? {});
+  const costs = totals.map((u) => u.cost_usd).filter((c): c is number => c !== null);
+  return {
+    tokens: totals.reduce((sum, u) => sum + u.tokens, 0),
+    cost_usd: costs.length > 0 ? costs.reduce((sum, c) => sum + c, 0) : null,
+  };
+}
+
+/** `$0.05`, or "" when nobody reported a cost. */
+export function costText(cost: number | null): string {
+  return cost === null ? "" : `$${cost.toFixed(2)}`;
+}
+
 /** `3 files changed · 12 min · 41k tokens · $0.04`, leaving out a cost nobody reported. */
 export function runFigures(run: LastRun): string {
   const parts = [
@@ -154,6 +171,6 @@ export function runFigures(run: LastRun): string {
     `${run.minutes} min`,
     tokenText(run.tokens),
   ];
-  if (run.cost_usd !== null) parts.push(`$${run.cost_usd.toFixed(2)}`);
+  if (run.cost_usd !== null) parts.push(costText(run.cost_usd));
   return parts.join(" · ");
 }

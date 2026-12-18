@@ -5,6 +5,7 @@ import type { AgentSession, Goal, GoalDiffResult, PrStatusResult, RoleUsage } fr
 import { backendLabel } from "./agentsession";
 import { compactTokens, elapsedText, needsPerson, phaseLabel, type AutopilotStatus } from "./autopilot";
 import { statText } from "./diff";
+import { costText, usageTotals } from "./lastrun";
 import { eventWhen } from "./overview";
 
 export interface StripPart {
@@ -60,9 +61,16 @@ export function stripParts(input: StripInput, now = new Date()): StripPart[] {
       tone: "plain",
     });
   }
-  const teamTokens = Object.values(input.usage).reduce((sum, u) => sum + u.tokens, 0);
-  const tokens = autopilot?.tokens_used ?? (teamTokens > 0 ? teamTokens : null);
-  if (tokens) parts.push({ key: "tokens", text: `${compactTokens(tokens)} tokens`, tone: "plain" });
+  const team = usageTotals(input.usage);
+  const tokens = autopilot?.tokens_used ?? (team.tokens > 0 ? team.tokens : null);
+  const spent = costText(team.cost_usd);
+  if (tokens) {
+    parts.push({
+      key: "tokens",
+      text: `${compactTokens(tokens)} tokens${spent ? ` · ${spent}` : ""}`,
+      tone: "plain",
+    });
+  }
   if (autopilot?.elapsed_s != null && autopilot.phase !== "off") {
     parts.push({ key: "time", text: elapsedText(autopilot.elapsed_s), tone: "plain" });
   }
