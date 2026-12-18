@@ -264,3 +264,40 @@ def test_an_old_secrets_table_is_migrated_into_the_default_environment(tmp_path:
     assert store.history("p", "OLD")[0][0] == 1
     store.close()
     SecretsStore.open(db, key=key).close()  # a second open does not migrate twice
+
+
+def test_every_change_and_reveal_is_audited_without_a_value(tmp_path: Path) -> None:
+    db = tmp_path / "s.db"
+    store = SecretsStore.open(db, key=generate_key())
+    store.set("p", "TOKEN", "super-secret-value", actor="device:phone")
+    store.get("p", "TOKEN", actor="device:phone")
+    store.resolve("p", ["TOKEN"])
+    store.delete("p", "TOKEN")
+    events = [(row["event"], row["actor"]) for row in reversed(store.audit_log())]
+    assert events == [
+        ("set", "device:phone"),
+        ("reveal", "device:phone"),
+        ("resolve", "agent:p"),
+        ("delete", "local"),
+    ]
+    assert b"super-secret-value" not in db.read_bytes()
+    assert "super-secret-value" not in str(store.audit_log())
+
+
+def test_a_missing_name_and_a_failed_delete_leave_no_audit_line(tmp_path: Path) -> None:
+    store = SecretsStore.open(tmp_path / "s.db", key=generate_key())
+    store.get("p", "NOPE")
+    store.delete("p", "NOPE")
+    assert store.audit_log() == []
+
+
+def test_an_edited_or_removed_audit_line_breaks_the_chain(tmp_path: Path) -> None:
+    store = SecretsStore.open(tmp_path / "s.db", key=generate_key())
+    for name in ("A", "B", "C"):
+        store.set("p", name, "v")
+    assert store.audit_verify() is None
+    store._conn.execute("UPDATE secret_audit SET actor = 'someone-else' WHERE seq = 2")
+    assert store.audit_verify() == 2
+    store._conn.execute("UPDATE secret_audit SET actor = 'local' WHERE seq = 2")
+    store._conn.execute("DELETE FROM secret_audit WHERE seq = 2")
+    assert store.audit_verify() == 3
