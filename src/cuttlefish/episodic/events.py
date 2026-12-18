@@ -559,6 +559,8 @@ class AutopilotUpdated:
     kind: str = ""
     #: Where the wait's signal came from: ``hook``, ``board`` or ``backoff``. Empty otherwise.
     source: str = ""
+    #: The schedule that approves this run's plan itself (CUT-253); empty when a person does.
+    auto_approve_by: str = ""
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

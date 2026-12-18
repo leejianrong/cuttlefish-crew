@@ -118,3 +118,12 @@ describe("grace and precheck", () => {
     );
   });
 });
+
+describe("autoPlanLine", () => {
+  it("says so only when the plan is approved automatically", async () => {
+    const { autoPlanLine } = await import("./schedule");
+    expect(autoPlanLine({})).toBeNull();
+    expect(autoPlanLine({ auto_approve_plan: false })).toBeNull();
+    expect(autoPlanLine({ auto_approve_plan: true })).toContain("approved automatically");
+  });
+});

@@ -1419,6 +1419,9 @@ def create_app(
             raise HTTPException(400, "'grace_minutes' must be a whole number of minutes")
         if precheck is not None and not isinstance(precheck, str):
             raise HTTPException(400, "'precheck' must be text")
+        auto_plan = body.get("auto_approve_plan", False)
+        if not isinstance(auto_plan, bool):
+            raise HTTPException(400, "'auto_approve_plan' must be true or false")
         try:
             daemon.projects.get(project_id)
             return (
@@ -1430,6 +1433,7 @@ def create_app(
                     now=datetime.now(UTC),
                     grace_minutes=grace,
                     precheck=precheck,
+                    auto_approve_plan=auto_plan,
                 )
                 .to_json()
             )

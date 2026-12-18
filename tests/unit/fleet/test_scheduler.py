@@ -47,13 +47,17 @@ class FakeDaemon:
         self.stopped += 1
         self.state = "stopped"
 
-    async def give_goal(self, project_id: str, text: str, *, autopilot: Any) -> None:
+    async def give_goal(
+        self, project_id: str, text: str, *, autopilot: Any, auto_approve_by: str = ""
+    ) -> None:
         if self.fail:
             raise self.fail
         assert autopilot is not None  # a scheduled goal always has Autopilot's end and limits
         self.goals.append(text)
+        self.auto_approved_by.append(auto_approve_by)
         self.state, self.phase = "running", "planning"
 
+    auto_approved_by: list[str] = field(default_factory=list)
     manager_project: str | None = None
     check_in_result: str | None = None
     check_ins: list[str] = field(default_factory=list)
@@ -75,6 +79,7 @@ class Rig:
         grace_minutes: int | None = None,
         precheck: str | None = None,
         verdict: PrecheckResult | None = None,
+        auto_approve_plan: bool = False,
     ) -> None:
         verdict = verdict or PrecheckResult(True)
         self.now = T0
@@ -99,6 +104,7 @@ class Rig:
             now=T0,
             grace_minutes=grace_minutes,
             precheck=precheck,
+            auto_approve_plan=auto_approve_plan,
         )
 
     def advance(self, **kw: float) -> None:
@@ -311,3 +317,14 @@ def test_a_real_precheck_gates_each_tick_on_a_fake_clock(tmp_path: Path) -> None
     now[0] = datetime(2026, 5, 4, 9, 0, tzinfo=UTC)
     asyncio.run(scheduler.tick())
     assert daemon.goals == ["Triage"] and store.get(schedule.id).last_result == "started"
+
+
+def test_a_schedule_approves_its_own_plan_only_when_asked_to(tmp_path: Path) -> None:
+    on = Rig(tmp_path / "on", FakeDaemon(), auto_approve_plan=True)
+    on.advance(hours=1)
+    on.tick()
+    assert on.daemon.auto_approved_by == [on.schedule.id]
+    off = Rig(tmp_path / "off", FakeDaemon())
+    off.advance(hours=1)
+    off.tick()
+    assert off.daemon.auto_approved_by == [""]

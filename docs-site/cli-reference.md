@@ -137,7 +137,7 @@ at its next pass, so nothing needs restarting.
 
 | Subcommand | What it does |
 |---|---|
-| `add PROJECT_ID --goal TEXT --recurrence R [--grace MINUTES] [--precheck COMMAND]` | Add a schedule. `R` is `every <N>m`, `every <N>h`, `daily HH:MM`, `weekdays HH:MM`, `weekly <mon..sun> HH:MM` or `cron <5 fields>`, always UTC (see [Scheduled goals](schedules.md)). `--grace` skips a run reached later than that many minutes past its slot. `--precheck` runs a command first and skips the run unless it exits 0. |
+| `add PROJECT_ID --goal TEXT --recurrence R [--grace MINUTES] [--precheck COMMAND] [--auto-approve-plan]` | Add a schedule. `R` is `every <N>m`, `every <N>h`, `daily HH:MM`, `weekdays HH:MM`, `weekly <mon..sun> HH:MM` or `cron <5 fields>`, always UTC (see [Scheduled goals](schedules.md)). `--grace` skips a run reached later than that many minutes past its slot. `--precheck` runs a command first and skips the run unless it exits 0. `--auto-approve-plan` approves the builder's plan for each run instead of waiting under Needs you. |
 | `list [--project ID]` | List schedules, soonest first, with `next_due`, `last_run` and `last_result`. |
 | `remove ID` | Delete a schedule. |
 | `enable ID` / `disable ID` | Turn one on (counting from now) or off. |

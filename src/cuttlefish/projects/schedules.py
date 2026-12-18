@@ -61,13 +61,15 @@ CREATE TABLE IF NOT EXISTS schedules (
     last_result TEXT,
     next_due TEXT NOT NULL,
     grace_minutes INTEGER,
-    precheck TEXT
+    precheck TEXT,
+    auto_approve_plan INTEGER NOT NULL DEFAULT 0
 )
 """
-#: Tables made before CUT-297 lack these two columns.
+#: Tables made before CUT-297 and CUT-253 lack these columns.
 _ADD_COLUMNS = (
     "ALTER TABLE schedules ADD COLUMN grace_minutes INTEGER",
     "ALTER TABLE schedules ADD COLUMN precheck TEXT",
+    "ALTER TABLE schedules ADD COLUMN auto_approve_plan INTEGER NOT NULL DEFAULT 0",
 )
 
 
@@ -204,6 +206,8 @@ class Schedule:
     grace_minutes: int | None = None
     #: A command that must exit 0 for the run to go ahead; ``None`` has no check.
     precheck: str | None = None
+    #: The run's plan is approved for it, journaled as such (CUT-253); off, a person approves it.
+    auto_approve_plan: bool = False
 
     def to_json(self) -> dict[str, Any]:
         """Times as ISO 8601 UTC, for the API and the CLI."""
@@ -240,6 +244,7 @@ def _row(row: sqlite3.Row) -> Schedule:
         last_result=row["last_result"],
         grace_minutes=row["grace_minutes"],
         precheck=row["precheck"],
+        auto_approve_plan=bool(row["auto_approve_plan"]),
     )
 
 
@@ -250,7 +255,7 @@ class ScheduleStore:
         self._conn.execute(_CREATE_TABLE)
         have = {r["name"] for r in self._conn.execute("PRAGMA table_info(schedules)")}
         for statement in _ADD_COLUMNS:
-            if statement.split()[-2] not in have:
+            if statement.split()[5] not in have:  # ALTER TABLE t ADD COLUMN <name> ...
                 self._conn.execute(statement)
         self._conn.commit()
 
@@ -273,6 +278,7 @@ class ScheduleStore:
         now: datetime,
         grace_minutes: int | None = None,
         precheck: str | None = None,
+        auto_approve_plan: bool = False,
     ) -> Schedule:
         if not goal.strip():
             raise ValueError("a schedule needs a goal")
@@ -290,13 +296,14 @@ class ScheduleStore:
             next_due=next_after(recurrence, now),  # raises on a bad recurrence
             grace_minutes=grace_minutes,
             precheck=precheck,
+            auto_approve_plan=auto_approve_plan,
         )
         self._conn.execute(
             "INSERT INTO schedules (id, project_id, goal, recurrence, enabled, next_due,"
-            " grace_minutes, precheck) VALUES (?, ?, ?, ?, 1, ?, ?, ?)",
+            " grace_minutes, precheck, auto_approve_plan) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)",
             (
                 schedule.id, project_id, schedule.goal, recurrence,
-                schedule.next_due.isoformat(), grace_minutes, precheck,
+                schedule.next_due.isoformat(), grace_minutes, precheck, int(auto_approve_plan),
             ),
         )  # fmt: skip
         self._conn.commit()

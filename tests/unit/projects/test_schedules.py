@@ -111,3 +111,26 @@ def test_add_rejects_bad_input(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         store.add("p1", "  ", "every 1h", now=T0)
     assert store.entries() == []
+
+
+def test_auto_approve_plan_persists_and_an_older_table_gains_the_column(tmp_path: Path) -> None:
+    import sqlite3
+
+    db = tmp_path / "p.db"
+    old = sqlite3.connect(db)
+    old.execute(
+        "CREATE TABLE schedules (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, goal TEXT NOT NULL,"
+        " recurrence TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, last_run TEXT,"
+        " last_result TEXT, next_due TEXT NOT NULL, grace_minutes INTEGER, precheck TEXT)"
+    )
+    old.execute(
+        "INSERT INTO schedules (id, project_id, goal, recurrence, next_due) "
+        "VALUES ('old', 'p', 'g', 'every 1h', '2026-01-01T00:00:00+00:00')"
+    )
+    old.commit()
+    old.close()
+    store = ScheduleStore.open(db)
+    assert store.get("old").auto_approve_plan is False
+    made = store.add("p", "g", "every 1h", now=T0, auto_approve_plan=True)
+    store.close()
+    assert ScheduleStore.open(db).get(made.id).auto_approve_plan is True

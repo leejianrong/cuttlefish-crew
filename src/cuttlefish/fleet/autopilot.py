@@ -167,7 +167,14 @@ class Autopilot:
         run.state = dataclasses.replace(run.state, **changes)
         self._daemon.append_session_event(project, run.state)
 
-    async def begin(self, project: Project, goal: str, backend: str, limits: Limits) -> None:
+    async def begin(
+        self,
+        project: Project,
+        goal: str,
+        backend: str,
+        limits: Limits,
+        auto_approve_by: str = "",
+    ) -> None:
         """A goal was given with Autopilot on: the builder is planning."""
         await self._run(project)  # load what is there so the first event continues it
         self._cancel(project.id)
@@ -179,12 +186,13 @@ class Autopilot:
             limit_hours=limits.hours,
             limit_tokens=limits.tokens,
             limit_nudges=limits.nudges,
+            auto_approve_by=auto_approve_by,
         )
         self._cancel_wait(project.id)
         self._runs[project.id] = _Run(state)
         self._daemon.append_session_event(project, state)
 
-    async def approve(self, project: Project) -> None:
+    async def approve(self, project: Project, reason: str = "The plan was approved.") -> None:
         run = await self._run(project)
         if run is None or run.state.phase not in ("planning", "awaiting_approval"):
             raise AutopilotError("There is no plan waiting for approval.")
@@ -200,7 +208,7 @@ class Autopilot:
             project,
             run,
             phase="running",
-            reason="The plan was approved.",
+            reason=reason,
             approved_at=_now(),
             nudges=0,
             nudges_since_progress=0,
@@ -520,7 +528,11 @@ class Autopilot:
 
     async def _plan_ready(self, project: Project, run: _Run) -> None:
         plan = await asyncio.to_thread(read_plan, goal_work_dir(project.root))
-        if plan is not None and plan.steps:
+        if plan is not None and plan.steps and run.state.auto_approve_by:
+            await self.approve(
+                project, f"The plan was auto-approved by schedule {run.state.auto_approve_by}."
+            )
+        elif plan is not None and plan.steps:
             self._journal(
                 project,
                 run,

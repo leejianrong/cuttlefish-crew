@@ -105,3 +105,17 @@ def test_cron_and_weekly_are_accepted_and_nonsense_is_400(client: TestClient) ->
         assert client.post(base, json={"goal": "g", "recurrence": good}).status_code == 200
     for bad in ("cron 0 9 * *", "weekly someday 09:00", "cron 0 0 31 2 *"):
         assert client.post(base, json={"goal": "g", "recurrence": bad}).status_code == 400
+
+
+def test_auto_approve_plan_is_off_by_default_and_must_be_a_bool(client: TestClient) -> None:
+    base = f"/api/projects/{client.project_id}/schedules"  # type: ignore[attr-defined]
+    plain = client.post(base, json={"goal": "g", "recurrence": "daily 09:00"}).json()
+    assert plain["auto_approve_plan"] is False
+    on = client.post(
+        base, json={"goal": "g", "recurrence": "daily 09:00", "auto_approve_plan": True}
+    ).json()
+    assert on["auto_approve_plan"] is True
+    bad = client.post(
+        base, json={"goal": "g", "recurrence": "daily 09:00", "auto_approve_plan": "yes"}
+    )
+    assert bad.status_code == 400
