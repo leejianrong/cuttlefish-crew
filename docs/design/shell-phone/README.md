@@ -10,5 +10,6 @@
 5. **Closed** after idle or the cap, saying which and that the tmux shell lives on (built in the
    `4408` close of CUT-318).
 
-Sign-off goes in a comment on CUT-315. Questions for the reviewer: is Ctrl/Alt sticky-until-next-key
-(shown) or sticky-until-tapped-off? Should saved commands run on tap, or paste and wait for Enter (shown)?
+Decided 2026-12-14 (Jian): Ctrl and Alt stay armed until the next key, and a double-tap locks them until
+tapped again (shown in state 1 as `Ctrl` armed and `Alt` locked). A saved command is pasted into the command bar and
+waits for Enter; tapping it never runs it. The visual sign-off is still pending and does not block code (CUT-315).

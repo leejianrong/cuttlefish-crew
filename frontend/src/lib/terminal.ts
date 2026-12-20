@@ -27,8 +27,9 @@ export function authMessage(
   cols: number,
   rows: number,
   kind: TerminalKind = "agent",
+  ticket?: string,
 ): string {
-  return JSON.stringify({ type: "auth", token, size: { cols, rows }, kind });
+  return JSON.stringify({ type: "auth", token, size: { cols, rows }, kind, ticket });
 }
 
 export function resizeMessage(cols: number, rows: number): string {
