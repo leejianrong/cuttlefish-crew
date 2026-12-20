@@ -82,6 +82,7 @@
     }
   }
 
+  const isFile = $derived(nameInput.trim().endsWith("_FILE"));
   const replaces = $derived(dialog.kind === "add" && existing.includes(nameInput.trim()));
 </script>
 
@@ -129,20 +130,34 @@
       {/if}
       <label class="field value">
         <span class="field-label">Value</span>
-        <input
-          type="password"
-          bind:value={valueInput}
-          autocomplete="new-password"
-          spellcheck="false"
-          aria-invalid={valueProblem ? "true" : undefined}
-          aria-describedby="secret-value-help"
-        />
+        {#if isFile}
+          <textarea
+            class="mono masked"
+            rows="6"
+            bind:value={valueInput}
+            autocomplete="off"
+            spellcheck="false"
+            aria-invalid={valueProblem ? "true" : undefined}
+            aria-describedby="secret-value-help"
+          ></textarea>
+        {:else}
+          <input
+            type="password"
+            bind:value={valueInput}
+            autocomplete="new-password"
+            spellcheck="false"
+            aria-invalid={valueProblem ? "true" : undefined}
+            aria-describedby="secret-value-help"
+          />
+        {/if}
       </label>
       <p id="secret-value-help" class="body-small" class:error={valueProblem} class:muted={!valueProblem}>
         {valueProblem ??
           (dialog.kind === "replace"
             ? "The current value cannot be shown. Saving replaces it."
-            : "Pasted here, encrypted on save, never shown again.")}
+            : isFile
+              ? "A key or certificate, pasted whole. The agent gets the path of a temporary file."
+              : "Pasted here, encrypted on save, never shown again.")}
       </p>
       {#if saveProblem}<p class="body-small error" role="alert">{saveProblem}</p>{/if}
       <div class="actions">
@@ -176,6 +191,10 @@
   }
 
   /* The outlined field's label cuts the border; it must match the dialog, not the page. */
+  textarea.masked {
+    -webkit-text-security: disc;
+    resize: vertical;
+  }
   dialog :global(.field-label) {
     background: var(--md-sys-color-surface-container-high);
   }

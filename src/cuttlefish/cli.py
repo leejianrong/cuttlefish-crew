@@ -583,14 +583,15 @@ def _open_secrets_store_or_exit() -> SecretsStore:
 
 def _read_secret_value(name: str) -> str:
     """A secret's value, kept off the command line and out of shell history —
-    prompted (hidden) on a real terminal, or read as one line from stdin when
-    piped (e.g. ``echo "$TOKEN" | cuttlefish secrets set --project foo NAME``).
+    prompted (hidden) on a real terminal, or read from stdin when piped
+    (``echo "$TOKEN" | cuttlefish secrets set --project foo NAME``; all of it, so a PEM
+    key keeps its lines).
     """
     if sys.stdin.isatty():
         import getpass
 
         return getpass.getpass(f"Value for {name}: ")
-    return sys.stdin.readline().rstrip("\n")
+    return sys.stdin.read().rstrip("\n")
 
 
 def _secrets(args: argparse.Namespace) -> int:
