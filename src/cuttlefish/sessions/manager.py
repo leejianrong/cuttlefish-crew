@@ -436,14 +436,15 @@ class SessionManager:
     def ensure_shell(self, project_id: str, root: str) -> str:
         """Make sure the project's plain shell is running in tmux and return its session name
         (CUT-170). It is the person's own shell in the project folder, needs no agent, and is
-        not recorded or reconciled: when it exits, the next view starts a fresh one. Its
-        environment is the agent's filtered one and carries no project secrets."""
+        not recorded or reconciled: when it exits, the next view starts a fresh one. It is a
+        login shell (ADR-0059), so the owner's profile runs, but it starts from the agent's
+        filtered environment and carries no project secrets or daemon variables."""
         name = shell_session_name(project_id)
         try:
             if not self._tmux.has_session(name):
                 env = dict(self._env_for(root, "shell"))
                 shell = env.get("SHELL") or "/bin/bash"
-                self._tmux.new_session(name, cwd=root, argv=[shell], env=env)
+                self._tmux.new_session(name, cwd=root, argv=[shell, "-l"], env=env)
         except TmuxError as exc:
             raise SessionError(str(exc)) from exc
         return name
