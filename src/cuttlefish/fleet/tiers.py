@@ -116,6 +116,9 @@ ROUTE_TIERS: dict[tuple[str, str], Tier | None] = {
     ("DELETE", "/api/devices/{device_id}"): Tier.APPROVE,  # a lost phone is cut off from another
     # The agent's terminal.
     ("WS", "/api/projects/{project_id}/terminal"): Tier.TERMINAL,
+    ("GET", "/api/stepup"): Tier.VIEW,  # how many passkeys, never a key
+    ("POST", "/api/stepup/options"): Tier.TERMINAL,
+    ("POST", "/api/stepup/assert"): Tier.TERMINAL,
     # Typing into the agent's session from the chat box: the same typed access.
     ("POST", "/api/projects/{project_id}/chat"): Tier.TERMINAL,
     # Settings, secrets, folders, projects and devices.
@@ -159,6 +162,8 @@ ROUTE_TIERS: dict[tuple[str, str], Tier | None] = {
     ("DELETE", "/api/secrets/{name}"): Tier.ADMIN,
     ("POST", "/api/workers/pairing"): Tier.ADMIN,
     ("DELETE", "/api/workers/{worker_id}"): Tier.ADMIN,  # closes its channel, revokes its leases
+    ("POST", "/api/stepup/register-options"): Tier.ADMIN,
+    ("POST", "/api/stepup/register"): Tier.ADMIN,
     ("POST", "/api/devices/pairing"): Tier.ADMIN,
     ("DELETE", "/api/devices/pairing"): Tier.ADMIN,
     ("POST", "/api/devices/pending/{pending_id}/confirm"): Tier.ADMIN,
