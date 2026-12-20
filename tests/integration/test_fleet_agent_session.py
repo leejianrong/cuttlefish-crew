@@ -23,6 +23,7 @@ from cuttlefish.fleet.server import TOKEN_HEADER, create_app
 from cuttlefish.projects.store import ProjectStore
 from cuttlefish.sessions import SessionManager, Tmux
 from cuttlefish.sessions.tmux import session_name, shell_session_name
+from soft_authenticator import SoftAuthenticator
 
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
 
@@ -48,7 +49,7 @@ class Rig:
             self.tmux,
             env_for=lambda _r, _b: {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.tmp)},
         )
-        return FleetDaemon(self.store, sessions=manager)
+        return FleetDaemon(self.store, sessions=manager, secrets_db=self.tmp / "secrets.db")
 
     def launches(self) -> list[str]:
         time.sleep(0.6)
@@ -159,6 +160,33 @@ def _wait_until_detached(rig: Rig, project_id: str, timeout: float = 10.0) -> No
 def _connect(client: TestClient, path: str, **headers: str) -> Any:
     """A websocket as a loopback browser would open it (the test client's own host is not)."""
     return client.websocket_connect(path, headers={"host": "127.0.0.1", **headers})
+
+
+ORIGIN = "http://localhost:8420"  # localhost is a secure origin, so WebAuthn runs on it
+
+
+def _enrol(client: TestClient, daemon: FleetDaemon) -> SoftAuthenticator:
+    """Register a software passkey the way the page does, with the code the PC's terminal shows."""
+    key, head = SoftAuthenticator(), {"origin": ORIGIN}
+    code = daemon.stepup.enrolment_code()
+    options = client.post("/api/stepup/register-options", json={"code": code}, headers=head)
+    assert options.status_code == 200, options.text
+    done = client.post(
+        "/api/stepup/register",
+        json={"credential": key.create(options.json(), ORIGIN)},
+        headers=head,
+    )
+    assert done.json() == {"registered": 1}
+    return key
+
+
+def _ticket(client: TestClient, key: SoftAuthenticator) -> str:
+    head = {"origin": ORIGIN}
+    options = client.post("/api/stepup/options", headers=head).json()
+    answer = client.post(
+        "/api/stepup/assert", json={"credential": key.get(options, ORIGIN)}, headers=head
+    )
+    return str(answer.json()["ticket"])
 
 
 def _auth(ws: Any, token: str = "t", **extra: Any) -> None:
@@ -556,9 +584,11 @@ def test_a_project_with_no_running_session_says_so_and_is_not_started(rig: Rig) 
 
 def test_a_shell_terminal_needs_no_agent_session_and_is_the_same_route(rig: Rig) -> None:
     project = rig.store.register(name="alpha", root=str(rig.root), backend="claude-code")
-    client = _client(rig.daemon())
+    daemon = rig.daemon()
+    client = _client(daemon)
+    ticket = _ticket(client, _enrol(client, daemon))
     with _connect(client, f"/api/projects/{project.id}/terminal") as ws:
-        _auth(ws, kind="shell", size={"cols": 100, "rows": 30})
+        _auth(ws, kind="shell", ticket=ticket, size={"cols": 100, "rows": 30})
         assert json.loads(ws.receive_text()) == {"type": "ready"}
         # Type once the shell has drawn its prompt: bytes sent while it starts can be dropped.
         _read_until(ws, b"$ ")
@@ -865,3 +895,58 @@ def test_an_auto_project_runs_every_goal_in_a_worktree_without_opting_in(rig: Ri
     ).json()["goal"]
     assert goal["branch"].startswith("cuttlefish/tidy-up-")
     assert rig.launches()[-1] == str(Path(goal["worktree"]).resolve())
+
+
+def test_a_shell_needs_a_fresh_passkey_ticket_and_each_ticket_works_once(rig: Rig) -> None:
+    project = rig.store.register(name="alpha", root=str(rig.root), backend="claude-code")
+    daemon = rig.daemon()
+    client = _client(daemon)
+    path = f"/api/projects/{project.id}/terminal"
+
+    def refused(**extra: Any) -> int:
+        with _connect(client, path) as ws:
+            _auth(ws, kind="shell", **extra)
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_text()
+        return int(closed.value.code)
+
+    assert refused() == 4403  # no passkey, no ticket
+    key = _enrol(client, daemon)
+    assert refused() == 4403 and refused(ticket="made-up") == 4403
+    ticket = _ticket(client, key)
+    with _connect(client, path) as ws:
+        _auth(ws, kind="shell", ticket=ticket)
+        assert json.loads(ws.receive_text()) == {"type": "ready"}
+        ws.close(1000)
+    assert refused(ticket=ticket) == 4403  # spent
+    assert client.get("/api/stepup").json()["registered"] == 1
+
+
+def test_a_passkey_needs_the_pcs_code_and_a_known_origin(
+    rig: Rig,
+) -> None:
+    daemon = rig.daemon()
+    client = _client(daemon)
+    head = {"origin": ORIGIN}
+    assert client.post("/api/stepup/register-options", json={}, headers=head).status_code == 400
+    wrong = client.post("/api/stepup/register-options", json={"code": "nope"}, headers=head)
+    assert wrong.status_code == 400 and "code" in wrong.json()["detail"]
+    code = daemon.stepup.enrolment_code()
+    plain = client.post(
+        "/api/stepup/register-options",
+        json={"code": code},
+        headers={"origin": "http://100.64.0.5:8420"},
+    )
+    assert plain.status_code == 403  # the daemon's own origin check refuses it first
+    assert client.get("/api/stepup").json()["registered"] == 0
+
+
+def test_a_second_passkey_needs_a_tap_of_the_first(rig: Rig) -> None:
+    daemon = rig.daemon()
+    client = _client(daemon)
+    key = _enrol(client, daemon)
+    head = {"origin": ORIGIN}
+    assert client.post("/api/stepup/register-options", json={}, headers=head).status_code == 403
+    ticket = _ticket(client, key)
+    allowed = client.post("/api/stepup/register-options", json={"ticket": ticket}, headers=head)
+    assert allowed.status_code == 200

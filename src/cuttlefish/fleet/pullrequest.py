@@ -1,4 +1,7 @@
-"""Open a pull request for a goal's branch with the machine's own ``gh`` login (CUT-241, ADR-0049).
+"""Open a pull request for a goal's branch with the machine's own forge CLI (CUT-241, CUT-243).
+
+``gh`` for GitHub, ``glab`` for GitLab, ``tea`` for Gitea and Forgejo (Codeberg), picked from the
+``origin`` URL's host. The refusal codes keep their ``gh_`` names whichever CLI ran.
 
 cuttlefish holds no forge credential and makes no model call: the title and body are the goal's
 text, the digest lines the page already shows and the commit subjects, run through the journal's
@@ -27,7 +30,61 @@ _URL = re.compile(r"https?://\S+")
 _ENV_KEYS = (
     "PATH", "HOME", "USER", "LANG", "XDG_CONFIG_HOME", "SSH_AUTH_SOCK",
     "GH_CONFIG_DIR", "GH_HOST", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
+    "GLAB_CONFIG_DIR", "GITLAB_HOST", "GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN",
 )  # fmt: skip
+
+
+@dataclasses.dataclass(frozen=True)
+class Forge:
+    """One forge's CLI: how to check its login and how to open a pull (merge) request."""
+
+    cli: str
+    name: str
+    auth: tuple[str, ...]
+    login: str
+    create: Callable[[str, str, str, str], list[str]]
+
+
+def _gh(base: str, head: str, title: str, body: str) -> list[str]:
+    return ["gh", "pr", "create", "--base", base, "--head", head, "--title", title, "--body", body]
+
+
+def _glab(base: str, head: str, title: str, body: str) -> list[str]:
+    return [
+        "glab", "mr", "create", "--yes", "--target-branch", base, "--source-branch", head,
+        "--title", title, "--description", body,
+    ]  # fmt: skip
+
+
+def _tea(base: str, head: str, title: str, body: str) -> list[str]:
+    return ["tea", "pulls", "create", "--base", base, "--head", head, "--title", title,
+            "--description", body]  # fmt: skip
+
+
+GITHUB = Forge("gh", "GitHub", ("gh", "auth", "status"), "gh auth login", _gh)
+GITLAB = Forge("glab", "GitLab", ("glab", "auth", "status"), "glab auth login", _glab)
+GITEA = Forge("tea", "Gitea", ("tea", "login", "list"), "tea login add", _tea)
+_BY_NAME = {"github": GITHUB, "gitlab": GITLAB, "gitea": GITEA, "forgejo": GITEA}
+
+
+def detect_forge(root: Path) -> Forge:
+    """The forge ``origin`` points at: ``CUTTLEFISH_FORGE`` if set, else by host name, else GitHub.
+
+    A self-hosted forge whose host names none of them needs ``CUTTLEFISH_FORGE``."""
+    named = os.environ.get("CUTTLEFISH_FORGE", "").strip().lower()
+    if named in _BY_NAME:
+        return _BY_NAME[named]
+    url = (_git(root, "remote", "get-url", "origin") or "").lower()
+    host = re.sub(r"^(?:[a-z+]+://)?(?:[^@/]+@)?", "", url).split("/")[0].split(":")[0]
+    for key, forge in (
+        ("gitlab", GITLAB),
+        ("gitea", GITEA),
+        ("forgejo", GITEA),
+        ("codeberg", GITEA),
+    ):
+        if key in host:
+            return forge
+    return GITHUB
 
 
 @dataclasses.dataclass(frozen=True)
@@ -118,11 +175,17 @@ def open_pull_request(
     ``push`` pushes the branch to ``origin`` first when it is not there yet; without it an
     unpushed branch is refused as ``not_pushed``. ``scrub`` is applied to every word of the text
     sent to the forge. Blocking (git, gh): call it off the event loop."""
-    if shutil.which("gh", path=_env().get("PATH")) is None:
-        return _refuse("gh_missing", "The GitHub CLI (gh) is not installed on this machine.")
     root_path = Path(root)
-    if _run(["gh", "auth", "status"], root_path).returncode != 0:
-        return _refuse("not_logged_in", "gh is not logged in. Run `gh auth login` on this machine.")
+    forge = detect_forge(root_path)
+    if shutil.which(forge.cli, path=_env().get("PATH")) is None:
+        return _refuse(
+            "gh_missing", f"The {forge.name} CLI ({forge.cli}) is not installed on this machine."
+        )
+    if _run(list(forge.auth), root_path).returncode != 0:
+        return _refuse(
+            "not_logged_in",
+            f"{forge.cli} is not logged in. Run `{forge.login}` on this machine.",
+        )
     where = Path((goal or {}).get("worktree", ""))
     folder = where if (goal or {}).get("worktree") and where.is_dir() else root_path
     branch = (goal or {}).get("branch") or _git(folder, "rev-parse", "--abbrev-ref", "HEAD")
@@ -178,10 +241,7 @@ def open_pull_request(
         [scrub(s) for s in log.splitlines()],
     )
     title = scrub(title)
-    done = _run(
-        ["gh", "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body],
-        folder,
-    )
+    done = _run(forge.create(base, branch, title, body), folder)
     output = f"{done.stdout}\n{done.stderr}"
     found = _URL.findall(output)
     if done.returncode == 0 and found:
@@ -193,6 +253,8 @@ def open_pull_request(
             True, url=found[-1], existing=True, branch=branch, base=base, title=title,
             warning=warning,
         )  # fmt: skip
-    detail = (done.stderr.strip() or done.stdout.strip()).splitlines()[-1:] or ["gh failed"]
-    reason = f"gh could not open the pull request: {scrub(detail[0])}"
+    detail = (done.stderr.strip() or done.stdout.strip()).splitlines()[-1:] or [
+        f"{forge.cli} failed"
+    ]
+    reason = f"{forge.cli} could not open the pull request: {scrub(detail[0])}"
     return _refuse("gh_failed", reason, branch=branch)
