@@ -718,6 +718,36 @@ export class FleetClient {
     private readonly transport: ApiTransport = sameOriginTransport(baseUrl),
   ) {}
 
+  /** The passkey step-up a shell needs (CUT-318). */
+  stepUpStatus(): Promise<{ registered: number; required: boolean }> {
+    return this.request("/api/stepup");
+  }
+
+  stepUpOptions(): Promise<Record<string, unknown>> {
+    return this.request("/api/stepup/options", { method: "POST" });
+  }
+
+  stepUpAssert(credential: Record<string, unknown>): Promise<{ ticket: string }> {
+    return this.request("/api/stepup/assert", {
+      method: "POST",
+      body: JSON.stringify({ credential }),
+    });
+  }
+
+  stepUpRegisterOptions(proof: { code?: string; ticket?: string }): Promise<Record<string, unknown>> {
+    return this.request("/api/stepup/register-options", {
+      method: "POST",
+      body: JSON.stringify(proof),
+    });
+  }
+
+  stepUpRegister(credential: Record<string, unknown>, name: string): Promise<{ registered: number }> {
+    return this.request("/api/stepup/register", {
+      method: "POST",
+      body: JSON.stringify({ credential, name }),
+    });
+  }
+
   /** The terminal's socket for a project (ADR-0035), over whichever transport this client has. */
   openTerminal(projectId: string): SocketLike {
     return this.transport.openSocket(terminalPath(projectId));

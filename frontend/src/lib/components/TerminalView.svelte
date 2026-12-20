@@ -4,6 +4,7 @@
   import { FitAddon } from "@xterm/addon-fit";
   import "@xterm/xterm/css/xterm.css";
   import type { FleetClient } from "../api";
+  import { enrolPasskey, passkeysAvailable, shellTicket } from "../passkey";
   import type { SocketLike } from "../relay";
   import {
     KEY_ROW,
@@ -15,6 +16,18 @@
     type TerminalKind,
   } from "../terminal";
   import { TERMINAL_COMMAND_NOTE } from "../agentsession";
+  import {
+    RECENT_KEY,
+    SAVED_KEY,
+    loadList,
+    pushRecent,
+    saveList,
+    spend,
+    tapMod,
+    toggleSaved,
+    withMods,
+    type Mod,
+  } from "../shellbar";
   import { keyboardOpen, screenHeight } from "../terminallayout";
   import {
     TERMINAL_THEME_CHOICES,
@@ -108,7 +121,13 @@
     fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
-    term.onData((data) => send(encoder.encode(data)));
+    term.onData((data) => {
+      send(encoder.encode(withMods(data, ctrl !== "off", alt !== "off")));
+      if (data.length === 1) {
+        ctrl = spend(ctrl);
+        alt = spend(alt);
+      }
+    });
     observer = new ResizeObserver(() => refit());
     observer.observe(host);
     return term;
@@ -161,7 +180,48 @@
     }
   }
 
-  function connect() {
+  // A shell needs a passkey tap first (CUT-318). `enrol` shows the one-time setup when none exists.
+  let enrol = $state(false);
+  let enrolCode = $state("");
+  let stepUpError = $state<string | null>(null);
+
+  async function openShell() {
+    stepUpError = null;
+    closed = null;
+    if (!passkeysAvailable()) {
+      stepUpError =
+        "A passkey needs an https page (for example Tailscale https) or localhost. This page is on plain http, so the shell stays closed.";
+      status = "closed";
+      return;
+    }
+    status = "connecting";
+    try {
+      const { registered, required } = await client.stepUpStatus();
+      if (required && registered === 0) {
+        enrol = true;
+        status = "idle";
+        return;
+      }
+      connect(required ? await shellTicket(client) : undefined);
+    } catch (error) {
+      stepUpError = error instanceof Error ? error.message : "The passkey was not accepted.";
+      status = "closed";
+    }
+  }
+
+  async function addFirstPasskey() {
+    stepUpError = null;
+    try {
+      await enrolPasskey(client, { code: enrolCode });
+      enrol = false;
+      enrolCode = "";
+      await openShell();
+    } catch (error) {
+      stepUpError = error instanceof Error ? error.message : "The passkey was not added.";
+    }
+  }
+
+  function connect(ticket?: string) {
     const terminal = ensureTerminal();
     if (!terminal || !fit) return;
     disconnect();
@@ -177,7 +237,7 @@
     const ws = client.openTerminal(projectId);
     ws.binaryType = "arraybuffer";
     socket = ws;
-    ws.onopen = () => ws.send(authMessage(client.token, terminal.cols, terminal.rows, kind));
+    ws.onopen = () => ws.send(authMessage(client.token, terminal.cols, terminal.rows, kind, ticket));
     ws.onmessage = (event) => {
       if (typeof event.data === "string") {
         if ((JSON.parse(event.data) as { type?: string }).type === "ready") {
@@ -211,6 +271,49 @@
     }
   }
 
+  // Sticky Ctrl/Alt for a phone keyboard that has neither (CUT-317): a tap arms for the next
+  // key, a quick second tap locks. History and saved commands live in this browser.
+  let ctrl = $state<Mod>("off");
+  let alt = $state<Mod>("off");
+  let lastTap = 0;
+  let recent = $state(loadList(RECENT_KEY));
+  let saved = $state(loadList(SAVED_KEY));
+  let draft = $state("");
+  let listOpen = $state(false);
+
+  function tap(which: "ctrl" | "alt") {
+    const now = Date.now();
+    const next = tapMod(which === "ctrl" ? ctrl : alt, now - lastTap);
+    lastTap = now;
+    if (which === "ctrl") ctrl = next;
+    else alt = next;
+    term?.focus();
+  }
+
+  function sendLine() {
+    const line = draft.trim();
+    if (!line) return;
+    send(encoder.encode(line + "\r"));
+    recent = pushRecent(recent, line);
+    saveList(RECENT_KEY, recent);
+    draft = "";
+    listOpen = false;
+  }
+
+  function pick(command: string) {
+    draft = command; // pasted, never run: Enter is the person's own
+    listOpen = false;
+  }
+
+  function star(command: string) {
+    saved = toggleSaved(saved, command);
+    saveList(SAVED_KEY, saved);
+  }
+
+  function modLabel(name: string, state: Mod): string {
+    return state === "locked" ? `${name} 🔒` : name;
+  }
+
   function press(sequence: string) {
     send(encoder.encode(sequence));
     term?.focus();
@@ -219,7 +322,12 @@
   // Connect when the tab is first shown, and again if it is shown for another project. A hidden
   // panel has no size to fit, so nothing is opened before then.
   $effect(() => {
-    if (active && host && connectedFor !== `${projectId}:${kind}`) connect();
+    if (active && host && connectedFor !== `${projectId}:${kind}`) {
+      if (kind === "shell") {
+        connectedFor = `${projectId}:${kind}`;
+        void openShell();
+      } else connect();
+    }
     else if (active) queueMicrotask(refit);
   });
 
@@ -264,7 +372,10 @@
   $effect(() => {
     if (client === lastClient) return;
     lastClient = client;
-    if (active && (closed?.kind === "unauthorised" || closed?.kind === "lost")) connect();
+    if (active && (closed?.kind === "unauthorised" || closed?.kind === "lost")) {
+      if (kind === "shell") void openShell();
+      else connect();
+    }
   });
 
   $effect(() => {
@@ -325,6 +436,28 @@
     </div>
   </div>
 
+  {#if enrol}
+    <div class="notice" data-testid="passkey-setup">
+      <p class="body-medium">
+        A shell needs a passkey. Enter the code printed in the terminal where
+        <code>cuttlefish serve</code> runs, then confirm with your fingerprint, face or PIN.
+      </p>
+      <label class="field">
+        <span class="field-label">Code from the PC</span>
+        <input bind:value={enrolCode} autocomplete="off" spellcheck="false" />
+      </label>
+      <button class="btn btn-filled" disabled={!enrolCode.trim()} onclick={addFirstPasskey}>
+        Add this device's passkey
+      </button>
+    </div>
+  {/if}
+  {#if stepUpError}
+    <div class="notice" role="alert" data-testid="stepup-error">
+      <p class="body-medium">{stepUpError}</p>
+      <button class="btn btn-tonal" onclick={openShell}>Try again</button>
+    </div>
+  {/if}
+
   {#if closed}
     <div class="notice" role="alert">
       <p class="body-medium">{closed.text}</p>
@@ -333,7 +466,9 @@
           Start the agent session
         </button>
       {:else if closed.kind !== "unauthorised"}
-        <button class="btn btn-tonal" onclick={connect}>Reconnect</button>
+        <button class="btn btn-tonal" onclick={() => (kind === "shell" ? openShell() : connect())}>
+          {kind === "shell" ? "Open the shell again" : "Reconnect"}
+        </button>
       {/if}
     </div>
   {/if}
@@ -361,12 +496,75 @@
   ></div>
 
   <div class="keys" bind:this={keys} role="toolbar" aria-label="Keys a phone keyboard lacks">
+    {#if kind === "shell"}
+      <button
+        type="button"
+        class="key"
+        class:on={ctrl !== "off"}
+        aria-pressed={ctrl !== "off"}
+        aria-label="Control, sticky: tap for the next key, double-tap to lock"
+        onclick={() => tap("ctrl")}>{modLabel("Ctrl", ctrl)}</button
+      >
+      <button
+        type="button"
+        class="key"
+        class:on={alt !== "off"}
+        aria-pressed={alt !== "off"}
+        aria-label="Alt, sticky: tap for the next key, double-tap to lock"
+        onclick={() => tap("alt")}>{modLabel("Alt", alt)}</button
+      >
+    {/if}
     {#each KEY_ROW as key (key.label)}
       <button type="button" class="key" aria-label={key.aria} onclick={() => press(key.send)}>
         {key.label}
       </button>
     {/each}
   </div>
+
+  {#if kind === "shell"}
+    <form
+      class="cmdbar"
+      data-testid="command-bar"
+      onsubmit={(e) => {
+        e.preventDefault();
+        sendLine();
+      }}
+    >
+      <input
+        class="mono"
+        bind:value={draft}
+        placeholder="Type a command"
+        aria-label="Command to send to the shell"
+        autocapitalize="off"
+        autocomplete="off"
+        autocorrect="off"
+        spellcheck="false"
+      />
+      <button type="button" class="btn btn-text" onclick={() => (listOpen = !listOpen)}>
+        History
+      </button>
+      <button type="submit" class="btn btn-filled" disabled={!draft.trim()}>Send</button>
+    </form>
+    {#if listOpen}
+      <ul class="history" data-testid="command-history">
+        {#each saved as command (command)}
+          <li>
+            <button type="button" class="pick mono" onclick={() => pick(command)}>{command}</button>
+            <button type="button" class="star on" aria-label="Unsave {command}" onclick={() => star(command)}>★</button>
+          </li>
+        {/each}
+        {#each recent.filter((c) => !saved.includes(c)) as command (command)}
+          <li>
+            <button type="button" class="pick mono" onclick={() => pick(command)}>{command}</button>
+            <button type="button" class="star" aria-label="Save {command}" onclick={() => star(command)}>☆</button>
+          </li>
+        {/each}
+        {#if saved.length === 0 && recent.length === 0}
+          <li class="body-small muted">Nothing yet. Commands you send appear here.</li>
+        {/if}
+      </ul>
+    {/if}
+  {/if}
 </section>
 
 <style>
@@ -569,6 +767,76 @@
     color: var(--md-sys-color-on-surface);
     font: inherit;
     cursor: pointer;
+  }
+
+  .key.on {
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+  }
+
+  .cmdbar {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    align-items: center;
+  }
+
+  .cmdbar input {
+    flex: 1;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: 0 0.75rem;
+    border: 1px solid var(--md-sys-color-outline);
+    border-radius: var(--md-sys-shape-corner-small, 8px);
+    background: var(--md-sys-color-surface-container-lowest);
+    color: var(--md-sys-color-on-surface);
+    font-size: 16px; /* 16px or more, or iOS zooms the page on focus */
+  }
+
+  .cmdbar .btn {
+    flex: none;
+  }
+
+  .history {
+    list-style: none;
+    margin: 0.5rem 0 0;
+    padding: 0.25rem 0.5rem;
+    max-height: 14rem;
+    overflow-y: auto;
+    border-radius: var(--md-sys-shape-corner-medium, 12px);
+    background: var(--md-sys-color-surface-container-low);
+  }
+
+  .history li {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  }
+
+  .pick {
+    flex: 1;
+    min-height: 2.75rem;
+    text-align: left;
+    background: none;
+    border: 0;
+    color: var(--md-sys-color-on-surface);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+
+  .star {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    background: none;
+    border: 0;
+    font-size: 1.25rem;
+    color: var(--md-sys-color-on-surface-variant);
+    cursor: pointer;
+  }
+
+  .star.on {
+    color: var(--md-sys-color-primary);
   }
 
   .key:focus-visible {

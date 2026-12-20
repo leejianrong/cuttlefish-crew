@@ -93,6 +93,7 @@ from cuttlefish.fleet.pullrequest import PullRequest, open_pull_request
 from cuttlefish.fleet.scheduler import Scheduler
 from cuttlefish.fleet.stacks import Page, StackBoard, StackError
 from cuttlefish.fleet.status import RoleStatus, role_statuses, roles_in
+from cuttlefish.fleet.stepup import StepUp
 from cuttlefish.limits import merge_limits
 from cuttlefish.permissions import DEFAULT_MODE, effective_access
 from cuttlefish.projects.schedules import ScheduleStore
@@ -423,6 +424,7 @@ class FleetDaemon:
         self._sessions = sessions
         #: Where the dashboard's secrets live: ``~/.cuttlefish/secrets.db`` unless a test says.
         self._secrets_db = secrets_db
+        self._stepup: StepUp | None = None
         self._running: dict[str, RunningTeam] = {}
         #: Teams running on worker machines (ADR-0057); `lookup` is set once workers exist.
         self.placement = Placement()
@@ -1191,6 +1193,13 @@ class FleetDaemon:
 
     def secrets_path(self) -> Path:
         return self._secrets_db if self._secrets_db is not None else default_secrets_db()
+
+    @property
+    def stepup(self) -> StepUp:
+        """The passkey store beside the secrets store, made on first use (CUT-318)."""
+        if self._stepup is None:
+            self._stepup = StepUp(self.secrets_path().parent / "passkeys.db")
+        return self._stepup
 
     def secrets_enabled(self) -> bool:
         return bool(os.environ.get(SECRETS_KEY_ENV))
