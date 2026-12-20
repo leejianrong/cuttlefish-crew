@@ -1,8 +1,8 @@
 # ADR-0060: Outside apps reach the manager through daemon-side adapters whose tokens live in a scope no agent reads
 
-- Status: Proposed, 2026-12-08, for Jian's decision (CUT-217; nothing is built; CUT-E27 holds the build)
+- Status: Accepted, 2026-12-14, Jian (CUT-217; nothing is built; CUT-E27 holds the build)
 - Date: 2026-12-08
-- Deciders: Jian (to accept), development agent for CUT-217
+- Deciders: Jian, development agent for CUT-217
 
 ## Context
 
@@ -49,7 +49,7 @@ not be undone:
   logs the exception class only, as the notifier does.
 - Nothing is built yet. If this is accepted, CUT-218 (Telegram) goes first because it needs no public endpoint.
 
-## Not decided
+## Decided later
 
-Whether replies may carry a free-text instruction to a builder (steer) from a channel, or only fixed answers. The first
-build should allow fixed answers only and the owner can widen it after using it.
+Replies from a channel carry fixed answers only in v1 (approve, deny, pick a listed option). No free-text steer
+from a channel. Free text may be revisited later, behind a higher tier than the one channels are capped at.

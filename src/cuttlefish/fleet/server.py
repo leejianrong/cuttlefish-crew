@@ -31,6 +31,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import os
 import secrets
 import signal
 import socket
@@ -85,6 +86,7 @@ from cuttlefish.fleet.fs import FolderBrowser, NotAFolderError, OutsideBrowseRoo
 from cuttlefish.fleet.relay_link import DEVICE_HEADER, RelayLink, RelaySettings, TierRefusal
 from cuttlefish.fleet.serve_token import load_or_create_token
 from cuttlefish.fleet.stacks import StackError
+from cuttlefish.fleet.stepup import StepUpError
 from cuttlefish.fleet.tiers import DEFAULT_TIER, Tier, manager_may, parse_tier, steer_tier_refusal
 from cuttlefish.fleet.workers import clean_synced
 from cuttlefish.limits import LIMIT_SPECS, LimitsError, validate_limits
@@ -352,6 +354,11 @@ def _mode_from(value: Any) -> str:
     if value not in MODES:
         raise HTTPException(400, f"'mode' must be one of {', '.join(MODES)}")
     return str(value)
+
+
+def _stepup_required() -> bool:
+    """A shell needs a passkey ticket unless CUTTLEFISH_SHELL_STEPUP=off opts out (CUT-318)."""
+    return os.environ.get("CUTTLEFISH_SHELL_STEPUP", "on").strip().lower() != "off"
 
 
 def _terminal_command_from(value: Any) -> str | None:
@@ -639,6 +646,60 @@ def create_app(
             "room": relay.room,
             "you": you.as_json() if you is not None else None,
         }
+
+    def _origin(request: Request) -> str | None:
+        return request.headers.get("origin")
+
+    def _stepup(action: Callable[[], Any]) -> Any:
+        try:
+            return action()
+        except StepUpError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/stepup")
+    async def stepup_status() -> dict[str, Any]:
+        """Passkey names and counts; the shell needs one (CUT-318). Never a key."""
+        keys = daemon.stepup.names()
+        return {"registered": len(keys), "passkeys": keys, "required": _stepup_required()}
+
+    @app.post("/api/stepup/register-options")
+    async def stepup_register_options(request: Request) -> Any:
+        """The first passkey needs the code `cuttlefish serve` printed on the PC; later ones need a
+        fresh ticket from an existing passkey."""
+        body = await _json_body(request)
+        if daemon.stepup.count() and not daemon.stepup.consume(body.get("ticket")):
+            raise HTTPException(403, "Adding a passkey needs a fresh tap of an existing one.")
+        options = _stepup(
+            lambda: daemon.stepup.registration_options(_origin(request), code=body.get("code"))
+        )
+        return Response(options, media_type="application/json")
+
+    @app.post("/api/stepup/register")
+    async def stepup_register(request: Request) -> dict[str, Any]:
+        body = await _json_body(request)
+        credential = body.get("credential")
+        if not isinstance(credential, dict):
+            raise HTTPException(400, "'credential' is required")
+        name = body.get("name")
+        _stepup(
+            lambda: daemon.stepup.register(
+                _origin(request), credential, name if isinstance(name, str) else ""
+            )
+        )
+        return {"registered": daemon.stepup.count()}
+
+    @app.post("/api/stepup/options")
+    async def stepup_options(request: Request) -> Any:
+        options = _stepup(lambda: daemon.stepup.authentication_options(_origin(request)))
+        return Response(options, media_type="application/json")
+
+    @app.post("/api/stepup/assert")
+    async def stepup_assert(request: Request) -> dict[str, Any]:
+        body = await _json_body(request)
+        credential = body.get("credential")
+        if not isinstance(credential, dict):
+            raise HTTPException(400, "'credential' is required")
+        return {"ticket": _stepup(lambda: daemon.stepup.authenticate(_origin(request), credential))}
 
     @app.get("/api/devices")
     async def list_devices() -> dict[str, Any]:
@@ -1841,6 +1902,13 @@ def create_app(
         size: dict[str, Any] = raw_size if isinstance(raw_size, dict) else {}
         raw_kind = first.get("kind")
         kind = raw_kind if isinstance(raw_kind, str) else "agent"
+        if (
+            kind == "shell"
+            and _stepup_required()
+            and not daemon.stepup.consume(first.get("ticket"))
+        ):
+            await websocket.close(code=4403, reason="Tap your passkey to open a shell.")
+            return
         try:
             attach = await daemon.open_terminal(
                 project_id,
@@ -2190,6 +2258,14 @@ async def run_daemon(
             flush=True,
         )
     _LOG.info("listening on http://%s:%s%s", host, resolved_port, dashboard_note)
+    if _stepup_required():
+        code = daemon.stepup.enrolment_code()
+        if code is not None:
+            print(
+                "cuttlefish serve: no passkey yet, so the shell stays closed. To add one, open "
+                f"the dashboard on an https page and enter this code: {code}",
+                flush=True,
+            )
     link = RelayLink.create(relay) if relay is not None else None
     if link is not None:
         security = link.wrap(security)
