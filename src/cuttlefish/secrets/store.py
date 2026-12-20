@@ -17,6 +17,7 @@ precedence itself.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -106,7 +107,24 @@ CREATE TABLE IF NOT EXISTS secret_versions (
 )
 """
 
+_CREATE_AUDIT = """
+CREATE TABLE IF NOT EXISTS secret_audit (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    at REAL NOT NULL,
+    event TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    environment TEXT NOT NULL,
+    name TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    prev TEXT NOT NULL,
+    hash TEXT NOT NULL
+)
+"""
+
 _LEGACY_TABLE = "secrets"
+
+#: Who an audited action is attributed to when the caller names no one (the local CLI).
+LOCAL_ACTOR = "local"
 
 
 class MissingSecretsKeyError(RuntimeError):
@@ -140,6 +158,7 @@ class SecretsStore:
             raise InvalidSecretsKeyError(f"{SECRETS_KEY_ENV} is not a valid Fernet key") from exc
         self._conn = connection
         self._conn.execute(_CREATE_TABLE)
+        self._conn.execute(_CREATE_AUDIT)
         self._migrate_legacy()
         self._conn.commit()
 
@@ -202,22 +221,97 @@ class SecretsStore:
     def close(self) -> None:
         self._conn.close()
 
-    def set(self, scope: str, name: str, value: str, environment: str = DEFAULT_ENVIRONMENT) -> int:
+    def _audit(self, event: str, scope: str, environment: str, name: str, actor: str) -> None:
+        """Append one hash-chained line: what happened to which name, by whom, never a value. The
+        caller commits, so a line and the change it records land together."""
+        last = self._conn.execute(
+            "SELECT hash FROM secret_audit ORDER BY seq DESC LIMIT 1"
+        ).fetchone()
+        prev = last[0] if last else ""
+        at = time.time()
+        digest = _chain(prev, at, event, scope, environment, name, actor)
+        self._conn.execute(
+            "INSERT INTO secret_audit (at, event, scope, environment, name, actor, prev, hash) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (at, event, scope, environment, name, actor, prev, digest),
+        )
+
+    def audit_log(self, limit: int = 100) -> list[dict[str, object]]:
+        """The newest `limit` audit lines, newest first."""
+        cursor = self._conn.execute(
+            "SELECT seq, at, event, scope, environment, name, actor FROM secret_audit "
+            "ORDER BY seq DESC LIMIT ?",
+            (limit,),
+        )
+        keys = ("seq", "at", "event", "scope", "environment", "name", "actor")
+        return [dict(zip(keys, row, strict=True)) for row in cursor]
+
+    def audit_verify(self) -> int | None:
+        """The ``seq`` of the first line that was edited, removed or reordered, or ``None`` when
+        the chain holds. Deleting the newest lines leaves no break; keep a copy of the last hash
+        elsewhere to catch that."""
+        prev = ""
+        for seq, at, event, scope, env, name, actor, stored_prev, digest in self._conn.execute(
+            "SELECT seq, at, event, scope, environment, name, actor, prev, hash "
+            "FROM secret_audit ORDER BY seq"
+        ):
+            if stored_prev != prev or digest != _chain(prev, at, event, scope, env, name, actor):
+                return int(seq)
+            prev = digest
+        return None
+
+    def set(
+        self,
+        scope: str,
+        name: str,
+        value: str,
+        environment: str = DEFAULT_ENVIRONMENT,
+        *,
+        actor: str = LOCAL_ACTOR,
+    ) -> int:
         """Encrypt and store `value` as the next version of `scope`/`environment`/`name`."""
         check_environment(environment)
         version = (self._latest(scope, environment, name) or 0) + 1
         self._insert(scope, environment, name, version, value)
+        self._audit("set", scope, environment, name, actor)
         self._conn.commit()
         return version
 
-    def get(self, scope: str, name: str, environment: str = DEFAULT_ENVIRONMENT) -> str | None:
-        """The newest decrypted value, or `None` if it isn't set."""
+    def _read(self, scope: str, name: str, environment: str) -> str | None:
         version = self._latest(scope, environment, name)
-        return None if version is None else self.get_version(scope, name, version, environment)
+        return None if version is None else self._read_version(scope, name, version, environment)
+
+    def get(
+        self,
+        scope: str,
+        name: str,
+        environment: str = DEFAULT_ENVIRONMENT,
+        *,
+        actor: str = LOCAL_ACTOR,
+    ) -> str | None:
+        """The newest decrypted value, or `None` if it isn't set. A value shown is audited."""
+        value = self._read(scope, name, environment)
+        if value is not None:
+            self._audit("reveal", scope, environment, name, actor)
+            self._conn.commit()
+        return value
 
     def get_version(
-        self, scope: str, name: str, version: int, environment: str = DEFAULT_ENVIRONMENT
+        self,
+        scope: str,
+        name: str,
+        version: int,
+        environment: str = DEFAULT_ENVIRONMENT,
+        *,
+        actor: str = LOCAL_ACTOR,
     ) -> str | None:
+        value = self._read_version(scope, name, version, environment)
+        if value is not None:
+            self._audit("reveal", scope, environment, name, actor)
+            self._conn.commit()
+        return value
+
+    def _read_version(self, scope: str, name: str, version: int, environment: str) -> str | None:
         row = self._conn.execute(
             "SELECT ciphertext FROM secret_versions "
             "WHERE scope = ? AND environment = ? AND name = ? AND version = ?",
@@ -239,20 +333,35 @@ class SecretsStore:
         return [(int(row[0]), float(row[1])) for row in cursor]
 
     def rollback(
-        self, scope: str, name: str, version: int, environment: str = DEFAULT_ENVIRONMENT
+        self,
+        scope: str,
+        name: str,
+        version: int,
+        environment: str = DEFAULT_ENVIRONMENT,
+        *,
+        actor: str = LOCAL_ACTOR,
     ) -> int:
         """Write version `version`'s value as a new version; later versions are kept."""
-        value = self.get_version(scope, name, version, environment)
+        value = self._read_version(scope, name, version, environment)
         if value is None:
             raise KeyError(f"{name} has no version {version}")
-        return self.set(scope, name, value, environment)
+        return self.set(scope, name, value, environment, actor=actor)
 
-    def delete(self, scope: str, name: str, environment: str = DEFAULT_ENVIRONMENT) -> bool:
+    def delete(
+        self,
+        scope: str,
+        name: str,
+        environment: str = DEFAULT_ENVIRONMENT,
+        *,
+        actor: str = LOCAL_ACTOR,
+    ) -> bool:
         """Remove every version of `scope`/`environment`/`name`. Returns whether anything went."""
         cursor = self._conn.execute(
             "DELETE FROM secret_versions WHERE scope = ? AND environment = ? AND name = ?",
             (scope, environment, name),
         )
+        if cursor.rowcount > 0:
+            self._audit("delete", scope, environment, name, actor)
         self._conn.commit()
         return cursor.rowcount > 0
 
@@ -287,11 +396,17 @@ class SecretsStore:
         resolved: dict[str, str] = {}
         for name in names:
             for scope, env in order:
-                value = self.get(scope, name, env)
+                value = self._read(scope, name, env)
                 if value is not None:
                     resolved[name] = value
+                    self._audit("resolve", scope, env, name, f"agent:{project}")
                     break
+        self._conn.commit()
         return resolved
+
+
+def _chain(prev: str, at: float, *fields: str) -> str:
+    return hashlib.sha256("\x1f".join([prev, repr(at), *fields]).encode("utf-8")).hexdigest()
 
 
 class LayeredSecrets:
