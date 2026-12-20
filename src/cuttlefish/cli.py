@@ -92,6 +92,9 @@ from cuttlefish.secrets.store import (
     SecretsStore,
     generate_key,
 )
+from cuttlefish.secrets.transfer import FORMATS as SECRET_FORMATS
+from cuttlefish.secrets.transfer import dump as dump_secrets
+from cuttlefish.secrets.transfer import parse as parse_secrets
 from cuttlefish.sessions import SessionManager, Tmux, agent_env, default_socket, worktree
 from cuttlefish.sessions.manager import read_goal
 from cuttlefish.steering import (
@@ -608,6 +611,18 @@ def _secrets(args: argparse.Namespace) -> int:
         if args.secrets_command == "rollback":
             version = store.rollback(scope, args.name, args.version, env)
             print(f"cuttlefish: {args.name!r} is now version {version} (a copy of {args.version})")
+            return EXIT_OK
+        if args.secrets_command == "import":
+            text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text()
+            found = parse_secrets(text, args.format)
+            for name, secret in found.items():
+                store.set(scope, name, secret, env)
+            print(f"cuttlefish: imported {len(found)} secrets into {scope!r} ({env})")
+            return EXIT_OK
+        if args.secrets_command == "export":
+            names = store.list_names(scope, env)
+            values = {n: v for n in names if (v := store.get(scope, n, env)) is not None}
+            print(dump_secrets(values, args.format), end="")
             return EXIT_OK
         if args.secrets_command == "get":
             value = store.get(scope, args.name, env)
@@ -1653,6 +1668,18 @@ def build_parser() -> argparse.ArgumentParser:
     _add_scope_and_name(
         secrets_sub.add_parser("history", help="List a secret's versions (never values)")
     )
+    for verb, text in (
+        ("import", "Import NAME=value pairs from a file"),
+        ("export", "Print every value"),
+    ):
+        bulk = secrets_sub.add_parser(verb, help=text)
+        bulk_scope = bulk.add_mutually_exclusive_group(required=True)
+        bulk_scope.add_argument("--project", help="The project scope")
+        bulk_scope.add_argument("--shared", action="store_true", help="The shared scope")
+        bulk.add_argument("--env", default="default", help="The environment (default: default)")
+        bulk.add_argument("--format", choices=SECRET_FORMATS, default="dotenv")
+        if verb == "import":
+            bulk.add_argument("file", help="The file to read, or - for stdin")
     rollback_parser = secrets_sub.add_parser("rollback", help="Restore an earlier version")
     _add_scope_and_name(rollback_parser)
     rollback_parser.add_argument("version", type=int, help="The version to restore")
