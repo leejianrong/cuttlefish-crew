@@ -27,9 +27,8 @@ the journal.
   and a read checks them. A ciphertext copied to another row fails to decrypt. Fernet stays; no new dependency.
 - **Key.** `CUTTLEFISH_SECRETS_KEY` still works. `CUTTLEFISH_SECRETS_KEY_FILE` may name a file instead, read at
   open and expected at mode 0600. The key is never printed or logged.
-- **Migration.** Opening an old `secrets.db` adds the new columns in place and sets environment `default` and
-  version 1. No re-encryption is needed for reads; a row is re-wrapped with its context on its next write. Old
-  rows read without the context check until rewritten, and that is logged once per open.
+- **Migration.** Opening an old `secrets.db` moves each row into version 1 of the `default` environment,
+  re-wrapped with its context, and renames the old table to `secrets_v1_migrated` instead of dropping it.
 - **File secrets, run, grants, audit, backup** follow in their own cards. Audit lines hold names, device and time,
   never values. Backups use their own passphrase, not the store key.
 
