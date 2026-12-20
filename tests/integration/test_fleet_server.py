@@ -78,6 +78,7 @@ def test_register_then_list_round_trips(client: TestClient, tmp_path: Path) -> N
             "backend": None,
             "access": None,
             "limits": {},
+            "secrets": None,
             "default_prompt": False,
         }
     ]
@@ -825,3 +826,30 @@ def test_artifacts_are_listed_and_served_as_data_and_nothing_outside_the_folder(
     assert client.get("/api/projects/nope/artifacts").status_code == 404
     unauthenticated = TestClient(client.app, base_url="http://127.0.0.1")
     assert unauthenticated.get(f"{base}/file", params={"path": "plan.md"}).status_code == 401
+
+
+def test_a_roles_secret_grants_round_trip_and_reject_a_bad_name(
+    client: TestClient, tmp_path: Path
+) -> None:
+    (tmp_path / "g").mkdir()
+    (tmp_path / "h").mkdir()
+    roles = [
+        {"name": "builder", "secrets": ["B_KEY", "A_KEY", "A_KEY"]},
+        {"name": "reviewer", "secrets": []},
+        {"name": "scribe"},
+    ]
+    created = client.post(
+        "/api/projects", json={"name": "g", "root": str(tmp_path / "g"), "roles": roles}
+    )
+    assert created.status_code == 201
+    assert [r["secrets"] for r in created.json()["roles"]] == [["A_KEY", "B_KEY"], [], None]
+
+    bad = client.post(
+        "/api/projects",
+        json={
+            "name": "h",
+            "root": str(tmp_path / "h"),
+            "roles": [{"name": "x", "secrets": ["no"]}],
+        },
+    )
+    assert bad.status_code == 400

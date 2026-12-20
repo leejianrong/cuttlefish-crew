@@ -123,6 +123,8 @@ export interface RoleDefinition {
   access?: AccessLevel | null;
   /** V5-limit-settings: this role's own limits, laid over the project's. Absent keys inherit. */
   limits?: LimitValues;
+  /** CUT-326: the only secret names this role's agent gets (its model key aside); null is all. */
+  secrets?: string[] | null;
   /** V4-B: true while a built-in role still carries its built-in prompt. Read-only. */
   default_prompt?: boolean;
 }

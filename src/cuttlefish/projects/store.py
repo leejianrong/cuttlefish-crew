@@ -206,6 +206,9 @@ class RoleDefinition:
     access: str | None = None
     #: This role's own limits (``cuttlefish.limits``), laid over the project's. Empty inherits.
     limits: Mapping[str, int] = field(default_factory=dict)
+    #: The secret names this role may use besides its backend's own model key (CUT-326).
+    #: ``None`` is every name the project has; a tuple, even an empty one, is only those.
+    secrets: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +229,7 @@ class PersistedRole:
     access: str | None = None
     presets: tuple[str, ...] | None = None
     limits: Mapping[str, int] = field(default_factory=dict)
+    secrets: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,6 +348,7 @@ def _encode_roles(roles: tuple[RoleDefinition, ...]) -> str:
                 **({"backend": r.backend} if r.backend else {}),
                 **({"access": r.access} if r.access else {}),
                 **({"limits": dict(r.limits)} if r.limits else {}),
+                **({"secrets": list(r.secrets)} if r.secrets is not None else {}),
             }
             for r in roles
         ]
@@ -358,6 +363,7 @@ def _decode_roles(raw: str) -> tuple[RoleDefinition, ...]:
             backend=r.get("backend"),
             access=r.get("access"),
             limits=r.get("limits") or {},
+            secrets=tuple(r["secrets"]) if r.get("secrets") is not None else None,
         )
         for r in json.loads(raw)
     )
@@ -395,6 +401,7 @@ def _encode_persisted_roles(roles: tuple[PersistedRole, ...]) -> str:
                 **({"access": r.access} if r.access else {}),
                 **({"presets": list(r.presets)} if r.presets is not None else {}),
                 **({"limits": dict(r.limits)} if r.limits else {}),
+                **({"secrets": list(r.secrets)} if r.secrets is not None else {}),
             }
             for r in roles
         ]
@@ -411,6 +418,7 @@ def _decode_persisted_roles(raw: str) -> tuple[PersistedRole, ...]:
             access=r.get("access"),
             presets=tuple(r["presets"]) if r.get("presets") is not None else None,
             limits=r.get("limits") or {},
+            secrets=tuple(r["secrets"]) if r.get("secrets") is not None else None,
         )
         for r in json.loads(raw)
     )

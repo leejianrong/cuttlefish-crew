@@ -121,7 +121,26 @@ export function resetRole(role: RoleDefinition, builtins: readonly BuiltinRole[]
   const builtin = builtinByName(builtins, role.name);
   if (!builtin) return role;
   // Limits are not part of the built-in role: a reset puts back the prompt and permissions only.
-  return { ...roleFromBuiltin(builtin), backend: role.backend ?? null, limits: role.limits };
+  return {
+    ...roleFromBuiltin(builtin),
+    backend: role.backend ?? null,
+    limits: role.limits,
+    secrets: role.secrets,
+  };
+}
+
+/** Whether two secret grants are the same list (null, every secret, equals only null). */
+export function sameGrants(
+  a: readonly string[] | null | undefined,
+  b: readonly string[] | null | undefined,
+): boolean {
+  if (a == null || b == null) return (a ?? null) === (b ?? null);
+  return a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
+}
+
+/** `grants` with `name` added, or removed if it was there. */
+export function toggleGrant(grants: readonly string[], name: string): string[] {
+  return grants.includes(name) ? grants.filter((g) => g !== name) : [...grants, name];
 }
 
 /** Built-ins not yet on the team, for the "Add a role" menu. */
