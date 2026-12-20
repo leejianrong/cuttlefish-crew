@@ -80,10 +80,20 @@ Manage the project-scoped, encrypted-at-rest secrets store.
 | Subcommand | What it does |
 |---|---|
 | `generate-key` | Print a fresh `CUTTLEFISH_SECRETS_KEY`. |
-| `set --project NAME KEY` | Set a secret's value (prompted, or piped via stdin). |
+| `set --project NAME KEY` | Set a secret's value (prompted, or piped via stdin). Each set is a new version. |
 | `get --project NAME KEY` | Print a secret's value. |
-| `delete --project NAME KEY` | Delete a secret. |
+| `delete --project NAME KEY` | Delete a secret and every version of it. |
 | `list --project NAME` | List a scope's secret names — never values. |
+| `history --project NAME KEY` | List a secret's versions and when each was set — never values. |
+| `rollback --project NAME KEY N` | Write version N's value as a new version. Later versions are kept. |
+| `import FILE` / `export` | Read or print every secret as `--format dotenv`, `json` or `toml`. An import is all-or-nothing; `FILE` may be `-` for stdin. YAML is not read. |
+| `run --project NAME [--only A,B] -- CMD` | Run `CMD` with the project's secrets as environment variables. `--only` passes just those names; an unknown name runs nothing. The daemon's own variables are not added. |
+| `audit [--verify]` | Show who set, revealed, resolved or deleted which secret (never a value), or check the hash chain: exit 1 names the first broken line. |
+
+`--project NAME` can be `--shared` for the scope every project reads. `--env NAME` picks an environment (default `default`,
+for example `prod`). A project's environment falls back to its `default`, then to the shared scope's, so a prod run needs
+only the names that differ. See [ADR-0058](https://github.com/leejianrong/cuttlefish-crew/blob/main/docs/adr/0058-secrets-v2-environments-versions-and-bound-ciphertext.md).
+The audit chain cannot show that its newest lines were deleted; keep a copy of the last hash to catch that.
 
 These read and write `.cuttlefish/secrets.db` in the current folder. The dashboard's secrets live in one central file,
 `~/.cuttlefish/secrets.db`, so a shared secret really is shared (see [Secrets in the dashboard](#secrets-in-the-dashboard)).

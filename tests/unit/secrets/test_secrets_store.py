@@ -301,3 +301,13 @@ def test_an_edited_or_removed_audit_line_breaks_the_chain(tmp_path: Path) -> Non
     store._conn.execute("UPDATE secret_audit SET actor = 'local' WHERE seq = 2")
     store._conn.execute("DELETE FROM secret_audit WHERE seq = 2")
     assert store.audit_verify() == 3
+
+
+def test_visible_names_lists_every_name_resolve_could_return(tmp_path: Path) -> None:
+    store = SecretsStore.open(tmp_path / "s.db", key=generate_key())
+    store.set("p", "OWN", "1")
+    store.set("p", "PROD_ONLY", "2", "prod")
+    store.set(SHARED_SCOPE, "SHARED", "3")
+    store.set("other", "NOT_MINE", "4")
+    assert store.visible_names("p") == ["OWN", "SHARED"]
+    assert store.visible_names("p", "prod") == ["OWN", "PROD_ONLY", "SHARED"]
