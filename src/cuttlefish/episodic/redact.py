@@ -58,6 +58,10 @@ class Redactor:
             escaped = _json_string_body(value)
             if escaped != value:
                 pairs.append((escaped, replacement))
+            # A multi-line value (a PEM key) is often echoed a line at a time.
+            for line in value.splitlines():
+                if (line := line.strip()) != value and len(line) >= MIN_SECRET_LENGTH:
+                    pairs.append((line, replacement))
         # Longest needle first: if one secret's value contains another's, replacing
         # the shorter one first would leave the longer one's remaining bytes on disk.
         pairs.sort(key=lambda pair: len(pair[0]), reverse=True)

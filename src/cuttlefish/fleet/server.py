@@ -122,6 +122,7 @@ from cuttlefish.roles import (
     is_default_prompt,
     template_roles,
 )
+from cuttlefish.secrets.store import DEFAULT_ENVIRONMENT, LOCAL_ACTOR, check_name
 from cuttlefish.usage import BOARD, WARN_AT_PERCENT
 
 #: Distinct from satay's own `x-satay-token` (ADR-0046) -- a fleet-daemon request
@@ -213,6 +214,7 @@ def _project_json(daemon: FleetDaemon, project_id: str, *, summary: bool = False
                 "backend": r.backend,
                 "access": r.access,
                 "limits": dict(r.limits),
+                "secrets": list(r.secrets) if r.secrets is not None else None,
                 "default_prompt": is_default_prompt(r),
             }
             for r in project.roles
@@ -314,6 +316,7 @@ def _roles_from_body(body: dict[str, Any]) -> tuple[RoleDefinition, ...]:
             backend=_backend_from(r.get("backend")),
             access=_access_from(r.get("access")),
             limits=_limits_from(r.get("limits")),
+            secrets=_secret_grants_from(r.get("secrets")),
         )
         for r in body.get("roles", [])
     )
@@ -325,6 +328,20 @@ def _limits_from(value: Any) -> dict[str, int]:
         return validate_limits(value)
     except LimitsError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+def _secret_grants_from(value: Any) -> tuple[str, ...] | None:
+    """A role's allowed secret names: ``null`` is every name the project has (CUT-326)."""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise HTTPException(400, "'secrets' must be a list of names, or null for all")
+    try:
+        for name in value:
+            check_name(str(name))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return tuple(sorted({str(name) for name in value}))
 
 
 def _access_from(value: Any) -> str | None:
@@ -542,8 +559,10 @@ def create_app(
                         },
                     )
                 request.state.caller = ("manager", Tier.APPROVE.label)
+                request.state.actor = "manager"
                 return await call_next(request)
             request.state.caller = ("person", "owner")
+            request.state.actor = "person:owner"
             try:
                 security.check(
                     token=request.headers.get(TOKEN_HEADER),
@@ -559,6 +578,7 @@ def create_app(
                         path=path,
                     )
                     request.state.caller = ("person", device.tier.label)
+                    request.state.actor = f"device:{device.name}"
             except satay.control.AuthError as exc:
                 _LOG.warning("%s %s rejected: %s %s", request.method, path, exc.status, exc.detail)
                 return JSONResponse(status_code=exc.status, content={"detail": exc.detail})
@@ -1513,10 +1533,17 @@ def create_app(
             raise HTTPException(400, "'value' (a string) is required")
         return value
 
+    def _env(request: Request) -> str:
+        return request.query_params.get("env") or DEFAULT_ENVIRONMENT
+
+    def _actor(request: Request) -> str:
+        actor: str = getattr(request.state, "actor", LOCAL_ACTOR)
+        return actor
+
     @app.get("/api/projects/{project_id}/secrets")
-    async def list_project_secrets(project_id: str) -> dict[str, Any]:
+    async def list_project_secrets(project_id: str, request: Request) -> dict[str, Any]:
         try:
-            return daemon.list_secrets(project_id)
+            return daemon.list_secrets(project_id, _env(request))
         except ProjectNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
         except SecretsUnavailableError as exc:
@@ -1526,7 +1553,7 @@ def create_app(
     async def set_project_secret(project_id: str, name: str, request: Request) -> dict[str, Any]:
         value = await _secret_value(request)
         try:
-            daemon.set_secret(project_id, name, value)
+            daemon.set_secret(project_id, name, value, _env(request), _actor(request))
         except ProjectNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
         except SecretsUnavailableError as exc:
@@ -1536,9 +1563,9 @@ def create_app(
         return {"name": name, "scope": "project"}
 
     @app.delete("/api/projects/{project_id}/secrets/{name}")
-    async def delete_project_secret(project_id: str, name: str) -> dict[str, Any]:
+    async def delete_project_secret(project_id: str, name: str, request: Request) -> dict[str, Any]:
         try:
-            removed = daemon.delete_secret(project_id, name)
+            removed = daemon.delete_secret(project_id, name, _env(request), _actor(request))
         except ProjectNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
         except SecretsUnavailableError as exc:
@@ -1546,6 +1573,43 @@ def create_app(
         if not removed:
             raise HTTPException(404, f"no secret {name!r} for this project")
         return {"name": name, "scope": "project"}
+
+    @app.get("/api/projects/{project_id}/secrets/{name}/history")
+    async def project_secret_history(
+        project_id: str, name: str, request: Request
+    ) -> dict[str, Any]:
+        try:
+            return {"versions": daemon.secret_history(project_id, name, _env(request))}
+        except ProjectNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except SecretsUnavailableError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/projects/{project_id}/secrets/{name}/rollback")
+    async def rollback_project_secret(
+        project_id: str, name: str, request: Request
+    ) -> dict[str, Any]:
+        version = (await _json_body(request)).get("version")
+        if not isinstance(version, int) or isinstance(version, bool):
+            raise HTTPException(400, "'version' (an integer) is required")
+        try:
+            new = daemon.rollback_secret(project_id, name, version, _env(request), _actor(request))
+        except ProjectNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except SecretsUnavailableError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(404, f"{name} has no version {version}") from exc
+        return {"name": name, "version": new}
+
+    @app.get("/api/secrets/audit")
+    async def secrets_audit(request: Request) -> dict[str, Any]:
+        raw = request.query_params.get("limit", "50")
+        limit = min(max(int(raw), 1), 500) if raw.isdigit() else 50
+        try:
+            return {"lines": daemon.secrets_audit(limit)}
+        except SecretsUnavailableError as exc:
+            raise HTTPException(409, str(exc)) from exc
 
     @app.get("/api/secrets")
     async def list_shared_secrets() -> dict[str, Any]:

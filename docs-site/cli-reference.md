@@ -80,10 +80,27 @@ Manage the project-scoped, encrypted-at-rest secrets store.
 | Subcommand | What it does |
 |---|---|
 | `generate-key` | Print a fresh `CUTTLEFISH_SECRETS_KEY`. |
-| `set --project NAME KEY` | Set a secret's value (prompted, or piped via stdin). |
+| `set --project NAME KEY` | Set a secret's value (prompted, or piped via stdin, all of it, so a multi-line value keeps its lines). Each set is a new version. |
 | `get --project NAME KEY` | Print a secret's value. |
-| `delete --project NAME KEY` | Delete a secret. |
+| `delete --project NAME KEY` | Delete a secret and every version of it. |
 | `list --project NAME` | List a scope's secret names — never values. |
+| `history --project NAME KEY` | List a secret's versions and when each was set — never values. |
+| `rollback --project NAME KEY N` | Write version N's value as a new version. Later versions are kept. |
+| `import FILE` / `export` | Read or print every secret as `--format dotenv`, `json` or `toml`. An import is all-or-nothing; `FILE` may be `-` for stdin. YAML is not read. |
+| `run --project NAME [--only A,B] -- CMD` | Run `CMD` with the project's secrets as environment variables. `--only` passes just those names; an unknown name runs nothing. The daemon's own variables are not added. |
+| `backup FILE` / `restore FILE` | Write every version of every secret to an encrypted file (mode 0600), under a passphrase you type, not the store key. Restore reads it into an **empty** store; a wrong passphrase or a damaged file changes nothing. |
+| `audit [--verify]` | Show who set, revealed, resolved or deleted which secret (never a value), or check the hash chain: exit 1 names the first broken line. |
+
+`--project NAME` can be `--shared` for the scope every project reads. `--env NAME` picks an environment (default `default`,
+for example `prod`). A project's environment falls back to its `default`, then to the shared scope's, so a prod run needs
+only the names that differ. See [ADR-0058](https://github.com/leejianrong/cuttlefish-crew/blob/main/docs/adr/0058-secrets-v2-environments-versions-and-bound-ciphertext.md).
+The audit chain cannot show that its newest lines were deleted; keep a copy of the last hash to catch that.
+
+**A secret whose name ends in `_FILE` is a file.** `DEPLOY_KEY_FILE` keeps the PEM text in the store; the agent gets
+`DEPLOY_KEY_FILE=/tmp/cuttlefish-secrets-<pid>-xxxx/DEPLOY_KEY_FILE`, a 0600 file in a 0700 folder with a final newline.
+The folder is removed when the round ends, however it ends. A process that was killed cannot clean up, so the next round
+removes any folder whose process is gone. A sandboxed agent cannot see a path on this machine, so a `_FILE` secret
+fails the round there instead of being sent as text.
 
 These read and write `.cuttlefish/secrets.db` in the current folder. The dashboard's secrets live in one central file,
 `~/.cuttlefish/secrets.db`, so a shared secret really is shared (see [Secrets in the dashboard](#secrets-in-the-dashboard)).
@@ -635,13 +652,15 @@ and what you said. A digest says it names no remaining work. cuttlefish makes no
 The side bar's **Secrets** screen manages the secrets shared with every project (add, replace, remove; the remove dialog says how
 many projects lose it).
 
-A project's **Secrets** tab lists its secrets (a lock, the name and a fixed run of dots: values are never shown), adds and replaces
+A project's **Secrets** tab has environment chips (`default`, `prod`, ...; type a name to add one) and a **History** button on each
+secret that lists its versions with a **Restore** for any older one (a restore writes a new version). A project's own
+environment falls back to `default`, then to the shared secrets (ADR-0058). It lists its secrets (a lock, the name and a fixed run of dots: values are never shown), adds and replaces
 one in a dialog, and removes one after a confirmation. Secrets shared with every project show read-only below. An agent key is
 marked, with a line saying who can see it. With no secrets key the tab explains how to turn secrets on and offers no form.
 
 Secrets set through the daemon are stored encrypted in `~/.cuttlefish/secrets.db`, one file for every project, under
 the daemon's `CUTTLEFISH_SECRETS_KEY`. A team start hands the agents every secret its project can use (its own and the
-shared ones) as environment variables; a change applies to the next start. A secret in the project folder's own
+shared ones) as environment variables; a change applies to the next start. To give a role fewer, open it in **Settings → Team**: its **Secrets** section lists the project's names, and unticking *Every secret the project has* lets you grant only some. The editor says which names are refused, and that role's agent never receives them (a backend's own model key is unaffected). The same field is `secrets` on a role in the project routes (`null` is all). A secret in the project folder's own
 `.cuttlefish/secrets.db` (what `cuttlefish secrets` wrote) is still read, after the central store.
 
 | Route | What it does |
@@ -649,6 +668,10 @@ shared ones) as environment variables; a change applies to the next start. A sec
 | `GET /api/projects/{id}/secrets` | `{"enabled", "project": [{"name", "kind"}], "shared": [...]}`. `kind` is `credential` when a backend runs on that name (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), else `secret`. Names only. |
 | `PUT /api/projects/{id}/secrets/{name}` | Body `{"value": "..."}`. Replaces any value. The name is capitals, digits and underscores (400 otherwise). |
 | `DELETE /api/projects/{id}/secrets/{name}` | Removes it (404 when not set). |
+| `GET /api/projects/{id}/secrets/{name}/history`, `POST .../rollback` | Versions as `{"versions": [{"version", "at"}]}` newest first; rollback takes `{"version": N}` and returns the new version (404 for an unknown one). Admin. |
+| `GET /api/secrets/audit?limit=N` | The newest audit lines `{"lines": [{"seq", "at", "event", "scope", "environment", "name", "actor"}]}`, never a value. `actor` is `person:owner`, `device:<name>` through the relay, or `manager`. Admin. |
+
+The project routes take `?env=NAME` (default `default`); the list adds `environment` and `environments`.
 | `GET /api/secrets`, `PUT`/`DELETE /api/secrets/{name}` | The same for secrets shared with every project. Each row of the list also has `overridden_in` (projects with their own value, which keep it) and `lost_by` (projects that would lose the name if it were removed), by project name. |
 
 A value is never in a response, the journal or a log line (the journal scrubs every secret a team was handed). With no

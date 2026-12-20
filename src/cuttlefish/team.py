@@ -87,6 +87,9 @@ class RoleInput(TypedDict):
     #: budget, context, time per round, continuations, rounds with no change. A key it lacks
     #: falls back to the team's setting, then the environment.
     limits: NotRequired[dict[str, int]]
+    #: Only these secret names reach this role's agent, besides its backend's own model key
+    #: (CUT-326). Absent is every name the project has.
+    secrets: NotRequired[list[str]]
 
 
 class TeamInput(TypedDict):
@@ -229,6 +232,9 @@ def _backend_kwargs(role: RoleInput) -> dict[str, Any]:
     limits = role.get("limits")
     if limits:
         kwargs["limits"] = limits
+    secrets = role.get("secrets")
+    if secrets is not None:
+        kwargs["secret_grants"] = secrets
     return kwargs
 
 

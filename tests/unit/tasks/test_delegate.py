@@ -529,3 +529,107 @@ async def test_a_codex_round_is_given_its_session_only_when_resume_is_on(
     await delegate_to_agent_backend("t", str(tmp_path), allow=[["go", "test"]])
     store.close()
     assert ("session" in backend.kwargs) is expected
+
+
+async def test_a_file_secret_reaches_the_agent_as_a_path_that_is_gone_after_the_round(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pem = "-----BEGIN KEY-----\nAAAABBBBCCCC\n-----END KEY-----\n"
+    seen: dict[str, Any] = {}
+
+    class _Backend(_BrokeredBackend):
+        async def delegate(self, **kwargs: Any) -> DelegationOutcome:
+            path = Path(kwargs["secrets"]["DEPLOY_KEY_FILE"])
+            seen["path"], seen["text"] = path, path.read_text()
+            raise DelegationError("agent crashed")
+
+    monkeypatch.setattr("cuttlefish.tasks.delegate.resolve_backend", lambda *a, **k: _Backend())
+    store = EpisodicStore.open(tmp_path / "episodic.db")
+    secrets_store = SecretsStore.open(tmp_path / "secrets.db", key=generate_key())
+    secrets_store.set("demo", "DEPLOY_KEY_FILE", pem)
+    runtime.configure(
+        runtime.Runtime(
+            episodic_store=store,
+            kopicode_binary="kopicode",
+            secrets_store=secrets_store,
+            secret_names=("DEPLOY_KEY_FILE",),
+        )
+    )
+    with pytest.raises(DelegationError):
+        await delegate_to_agent_backend("do it", str(tmp_path), project="demo")
+    assert seen["text"] == pem
+    assert not seen["path"].exists()
+    store.close()
+    secrets_store.close()
+
+
+async def test_a_file_secret_is_refused_for_a_sandboxed_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "cuttlefish.tasks.delegate.resolve_backend", lambda *a, **k: _BrokeredBackend()
+    )
+    store = EpisodicStore.open(tmp_path / "episodic.db")
+    secrets_store = SecretsStore.open(tmp_path / "secrets.db", key=generate_key())
+    secrets_store.set("demo", "DEPLOY_KEY_FILE", "-----BEGIN KEY-----")
+    runtime.configure(
+        runtime.Runtime(
+            episodic_store=store,
+            kopicode_binary="kopicode",
+            secrets_store=secrets_store,
+            secret_names=("DEPLOY_KEY_FILE",),
+            sandbox_provider=object(),  # type: ignore[arg-type]
+        )
+    )
+    with pytest.raises(ValueError, match="sandboxed"):
+        await delegate_to_agent_backend("do it", str(tmp_path), project="demo")
+    store.close()
+    secrets_store.close()
+
+
+async def test_a_role_with_grants_resolves_only_what_it_was_granted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CUT-326: no value outside the grant reaches the role's agent, and none is even decrypted;
+    the backend's own model key still does."""
+    seen: dict[str, Any] = {}
+
+    class _Backend(_BrokeredBackend):
+        async def delegate(self, **kwargs: Any) -> DelegationOutcome:
+            seen.update(kwargs["secrets"])
+            return DelegationOutcome(kind="completed", summary="s")
+
+    monkeypatch.setattr("cuttlefish.tasks.delegate.resolve_backend", lambda *a, **k: _Backend())
+    store = EpisodicStore.open(tmp_path / "episodic.db")
+    secrets_store = SecretsStore.open(tmp_path / "secrets.db", key=generate_key())
+    for name in ("GITHUB_TOKEN", "AWS_SECRET", "ANTHROPIC_API_KEY"):
+        secrets_store.set("demo", name, f"value-of-{name}")
+    asked: list[list[str]] = []
+    original = secrets_store.resolve
+    monkeypatch.setattr(
+        secrets_store,
+        "resolve",
+        lambda project, names, *a, **k: (asked.append(sorted(names)), original(project, names))[1],
+    )
+    runtime.configure(
+        runtime.Runtime(
+            episodic_store=store,
+            kopicode_binary="kopicode",
+            secrets_store=secrets_store,
+            secret_names=("GITHUB_TOKEN", "AWS_SECRET"),
+        )
+    )
+    await delegate_to_agent_backend(
+        "do it", str(tmp_path), project="demo", secret_grants=["GITHUB_TOKEN"]
+    )
+    assert seen == {
+        "GITHUB_TOKEN": "value-of-GITHUB_TOKEN",
+        "ANTHROPIC_API_KEY": "value-of-ANTHROPIC_API_KEY",
+    }
+    assert asked == [["ANTHROPIC_API_KEY", "GITHUB_TOKEN"]]
+
+    seen.clear()
+    await delegate_to_agent_backend("do it", str(tmp_path), project="demo", secret_grants=[])
+    assert list(seen) == ["ANTHROPIC_API_KEY"]
+    store.close()
+    secrets_store.close()

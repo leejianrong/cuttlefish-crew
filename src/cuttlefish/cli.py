@@ -85,7 +85,9 @@ from cuttlefish.projects.store import (
 )
 from cuttlefish.relay.server import DEFAULT_RELAY_PORT
 from cuttlefish.roles import BUILTIN_ROLES, UnknownTemplateError, role_definition, template_roles
+from cuttlefish.secrets.backup import BackupError, restore_backup, write_backup
 from cuttlefish.secrets.store import (
+    LOCAL_ACTOR,
     SHARED_SCOPE,
     InvalidSecretsKeyError,
     MissingSecretsKeyError,
@@ -581,14 +583,15 @@ def _open_secrets_store_or_exit() -> SecretsStore:
 
 def _read_secret_value(name: str) -> str:
     """A secret's value, kept off the command line and out of shell history —
-    prompted (hidden) on a real terminal, or read as one line from stdin when
-    piped (e.g. ``echo "$TOKEN" | cuttlefish secrets set --project foo NAME``).
+    prompted (hidden) on a real terminal, or read from stdin when piped
+    (``echo "$TOKEN" | cuttlefish secrets set --project foo NAME``; all of it, so a PEM
+    key keeps its lines).
     """
     if sys.stdin.isatty():
         import getpass
 
         return getpass.getpass(f"Value for {name}: ")
-    return sys.stdin.readline().rstrip("\n")
+    return sys.stdin.read().rstrip("\n")
 
 
 def _secrets(args: argparse.Namespace) -> int:
@@ -597,6 +600,56 @@ def _secrets(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     store = _open_secrets_store_or_exit()
+    if args.secrets_command == "audit":
+        try:
+            if args.verify:
+                broken = store.audit_verify()
+                print(
+                    "cuttlefish: audit chain intact"
+                    if broken is None
+                    else f"cuttlefish: audit chain broken at line {broken}"
+                )
+                return EXIT_OK if broken is None else EXIT_TASK_FAILED
+            for line in store.audit_log(args.limit):
+                stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(str(line["at"]))))
+                print(
+                    f"{stamp}\t{line['event']}\t{line['scope']}/{line['environment']}/{line['name']}\t{line['actor']}"
+                )
+            return EXIT_OK
+        finally:
+            store.close()
+    if args.secrets_command in ("backup", "restore"):
+        try:
+            phrase = _read_secret_value("backup passphrase")
+            path = Path(args.file)
+            if args.secrets_command == "backup":
+                count = write_backup(store, path, phrase)
+                print(f"cuttlefish: wrote {count} secret versions to {path}")
+            else:
+                count = restore_backup(store, path, phrase)
+                print(f"cuttlefish: restored {count} secret versions from {path}")
+            return EXIT_OK
+        except (BackupError, ValueError, OSError) as exc:
+            print(f"cuttlefish: {exc}", file=sys.stderr)
+            return EXIT_TASK_FAILED
+        finally:
+            store.close()
+    if args.secrets_command == "run":
+        try:
+            only = [n for n in args.only.split(",") if n] if args.only else None
+            names = only or store.visible_names(args.project, args.env)
+            values = store.resolve(args.project, names, args.env, actor=LOCAL_ACTOR)
+        finally:
+            store.close()
+        missing = [n for n in only or [] if n not in values]
+        if missing:
+            print(f"cuttlefish: no secret named {', '.join(missing)}", file=sys.stderr)
+            return EXIT_TASK_FAILED
+        command = args.run_argv[1:] if args.run_argv[:1] == ["--"] else args.run_argv
+        if not command:
+            print("cuttlefish: give a command after --", file=sys.stderr)
+            return EXIT_CONFIG_ERROR
+        return subprocess.call(command, env={**os.environ, **values})
     scope = SHARED_SCOPE if args.shared else args.project
     env = args.env
     try:
@@ -1680,6 +1733,21 @@ def build_parser() -> argparse.ArgumentParser:
         bulk.add_argument("--format", choices=SECRET_FORMATS, default="dotenv")
         if verb == "import":
             bulk.add_argument("file", help="The file to read, or - for stdin")
+    run_parser = secrets_sub.add_parser(
+        "run", help="Run a command with a project's secrets as environment variables"
+    )
+    run_parser.add_argument("--project", required=True, help="The project scope")
+    run_parser.add_argument("--env", default="default", help="The environment (default: default)")
+    run_parser.add_argument("--only", help="Comma-separated names to pass; nothing else is")
+    run_parser.add_argument("run_argv", nargs=argparse.REMAINDER, help="-- then the command")
+    for verb, text in (
+        ("backup", "Write an encrypted snapshot of every secret (passphrase prompted)"),
+        ("restore", "Read a snapshot into an empty store (passphrase prompted)"),
+    ):
+        secrets_sub.add_parser(verb, help=text).add_argument("file", help="The backup file")
+    audit_parser = secrets_sub.add_parser("audit", help="Show who touched which secret (no values)")
+    audit_parser.add_argument("--verify", action="store_true", help="Check the chain is unbroken")
+    audit_parser.add_argument("--limit", type=int, default=50, help="Lines to show (default: 50)")
     rollback_parser = secrets_sub.add_parser("rollback", help="Restore an earlier version")
     _add_scope_and_name(rollback_parser)
     rollback_parser.add_argument("version", type=int, help="The version to restore")

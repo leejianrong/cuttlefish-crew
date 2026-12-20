@@ -88,3 +88,13 @@ def test_scrub_replaces_the_longer_secret_first_when_one_contains_another() -> N
     assert long_ not in redacted
     assert short not in redacted
     assert "[redacted:LONG_KEY]" in redacted
+
+
+def test_scrub_catches_one_line_of_a_multi_line_secret() -> None:
+    pem = "-----BEGIN KEY-----\nQUJDREVGR0hJSktMTU5PUA==\n-----END KEY-----"
+    redactor = Redactor(["DEPLOY_KEY_FILE"], lookup=_lookup({"DEPLOY_KEY_FILE": pem}))
+
+    redacted, changed = redactor.scrub('{"out": "head: QUJDREVGR0hJSktMTU5PUA=="}')
+
+    assert changed
+    assert "QUJDREVGR0hJSktMTU5PUA" not in redacted

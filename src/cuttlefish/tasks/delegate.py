@@ -42,6 +42,7 @@ from cuttlefish.broker import BrokerRoute, Lease
 from cuttlefish.delegate import conversations
 from cuttlefish.delegate.presets import read_only_allow, resolve_allow
 from cuttlefish.permissions import READ_ONLY
+from cuttlefish.secrets.files import FILE_SUFFIX, materialized
 from cuttlefish.secrets.store import DEFAULT_PROJECT
 
 _LOG = logging.getLogger(__name__)
@@ -59,6 +60,7 @@ async def delegate_to_agent_backend(
     presets: list[str] | None = None,
     limits: dict[str, int] | None = None,
     workdir: str | None = None,
+    secret_grants: list[str] | None = None,
 ) -> DelegationOutcome:
     """``agent_backend`` (KAN-1809) is a per-call override of the runtime's default;
     callers pass it only when set, so a call that names none has the identical
@@ -78,6 +80,9 @@ async def delegate_to_agent_backend(
 
     ``limits`` (ADR-0030) is the role's own turn, token, context and time settings, passed only
     when it sets any; only kopicode takes them (the others have no such controls).
+
+    ``secret_grants`` (CUT-326) is the secret names this role may use, passed only when its role
+    limits them; the names are not secret, so they ride the task arguments.
 
     ``workdir`` (CUT-239, ADR-0054) is the folder the agent runs in when a team gave this role its
     own git worktree, inside ``root`` and passed only then. ``root`` stays the project root for the
@@ -102,6 +107,10 @@ async def delegate_to_agent_backend(
     names = sorted(
         set(secret_names or []) | set(backend.CREDENTIAL_ENV_VARS) | set(runtime_.secret_names)
     )
+    if secret_grants is not None:
+        # Least privilege (CUT-326): a role resolves only what it was granted, plus its backend's
+        # own model key, so another name's value is never even decrypted for it.
+        names = [n for n in names if n in secret_grants or n in backend.CREDENTIAL_ENV_VARS]
     secrets_store = runtime_.secrets_store
     resolved_secrets = secrets_store.resolve(project, names) if secrets_store is not None else {}
     if access == READ_ONLY:
@@ -156,15 +165,21 @@ async def delegate_to_agent_backend(
             resolved_secrets = {k: v for k, v in resolved_secrets.items() if k != route.key_env}
             mode_kwargs["lease"] = lease
     present.install(workdir or root)  # ADR-0056: the file AGENT_NOTE points at
+    if runtime_.sandbox_provider is not None and any(
+        name.endswith(FILE_SUFFIX) for name in resolved_secrets
+    ):
+        # A path on this machine means nothing inside a sandbox, so fail closed (CUT-324).
+        raise ValueError(f"a {FILE_SUFFIX} secret cannot be delivered to a sandboxed agent")
     try:
-        outcome = await backend.delegate(
-            task_text=f"{AGENT_NOTE}\n\n{task_text}",
-            root=workdir or root,
-            allow=effective_allow,
-            secrets=resolved_secrets,
-            sandbox_provider=runtime_.sandbox_provider,
-            **mode_kwargs,
-        )
+        with materialized(resolved_secrets) as agent_secrets:
+            outcome = await backend.delegate(
+                task_text=f"{AGENT_NOTE}\n\n{task_text}",
+                root=workdir or root,
+                allow=effective_allow,
+                secrets=agent_secrets,
+                sandbox_provider=runtime_.sandbox_provider,
+                **mode_kwargs,
+            )
     finally:
         if lease is not None and runtime_.broker is not None:
             runtime_.broker.revoke(lease)
