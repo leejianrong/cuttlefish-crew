@@ -897,6 +897,51 @@ def test_an_auto_project_runs_every_goal_in_a_worktree_without_opting_in(rig: Ri
     assert rig.launches()[-1] == str(Path(goal["worktree"]).resolve())
 
 
+def test_a_shell_closes_when_idle_and_says_why(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CUTTLEFISH_SHELL_IDLE_S", "1")
+    project = rig.store.register(name="alpha", root=str(rig.root), backend="claude-code")
+    daemon = rig.daemon()
+    client = _client(daemon)
+    ticket = _ticket(client, _enrol(client, daemon))
+    with _connect(client, f"/api/projects/{project.id}/terminal") as ws:
+        _auth(ws, kind="shell", ticket=ticket)
+        assert json.loads(ws.receive_text()) == {"type": "ready"}
+        reason = _read_until_closed(ws)
+    assert reason == ("idle", 4408)
+
+
+def test_a_shell_closes_at_the_cap_even_when_typing(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CUTTLEFISH_SHELL_MAX_S", "2")
+    project = rig.store.register(name="alpha", root=str(rig.root), backend="claude-code")
+    daemon = rig.daemon()
+    client = _client(daemon)
+    ticket = _ticket(client, _enrol(client, daemon))
+    with _connect(client, f"/api/projects/{project.id}/terminal") as ws:
+        _auth(ws, kind="shell", ticket=ticket)
+        assert json.loads(ws.receive_text()) == {"type": "ready"}
+        reason = _read_until_closed(ws, keep_typing=True)
+    assert reason == ("cap", 4408)
+
+
+def _read_until_closed(ws: Any, keep_typing: bool = False) -> tuple[str, int]:
+    said = ""
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        try:
+            if keep_typing:
+                ws.send_bytes(b" ")
+            message = ws.receive()
+        except WebSocketDisconnect as closed:
+            return said, closed.code
+        if message["type"] == "websocket.close":
+            return said, message["code"]
+        if message.get("text") and "closed" in message["text"]:
+            said = json.loads(message["text"])["reason"]
+    raise AssertionError("the shell never closed")
+
+
 def test_a_shell_needs_a_fresh_passkey_ticket_and_each_ticket_works_once(rig: Rig) -> None:
     project = rig.store.register(name="alpha", root=str(rig.root), backend="claude-code")
     daemon = rig.daemon()
