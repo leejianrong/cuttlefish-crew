@@ -382,6 +382,38 @@ class SecretsStore:
         found = {row[0] for row in cursor} | {DEFAULT_ENVIRONMENT}
         return [DEFAULT_ENVIRONMENT, *sorted(found - {DEFAULT_ENVIRONMENT})]
 
+    def all_versions(self, *, actor: str = LOCAL_ACTOR) -> list[tuple[str, str, str, int, str]]:
+        """Every ``(scope, environment, name, version, value)``, decrypted, for a backup. Audited
+        as one ``backup`` line."""
+        rows = self._conn.execute(
+            "SELECT scope, environment, name, version FROM secret_versions "
+            "ORDER BY scope, environment, name, version"
+        ).fetchall()
+        out = [
+            (r[0], r[1], r[2], int(r[3]), self._read_version(r[0], r[2], int(r[3]), r[1]))
+            for r in rows
+        ]
+        self._audit("backup", SHARED_SCOPE, DEFAULT_ENVIRONMENT, "*", actor)
+        self._conn.commit()
+        return [(a, b, c, d, e) for a, b, c, d, e in out if e is not None]
+
+    def restore_versions(
+        self, rows: Sequence[tuple[str, str, str, int, str]], *, actor: str = LOCAL_ACTOR
+    ) -> None:
+        """Write `rows` (from :meth:`all_versions`) into an empty store, all or none."""
+        if self._conn.execute("SELECT 1 FROM secret_versions LIMIT 1").fetchone() is not None:
+            raise ValueError("restore needs an empty secrets store")
+        try:
+            for scope, environment, name, version, value in rows:
+                check_environment(environment)
+                check_name(name)
+                self._insert(scope, environment, name, version, value)
+            self._audit("restore", SHARED_SCOPE, DEFAULT_ENVIRONMENT, "*", actor)
+        except Exception:
+            self._conn.rollback()
+            raise
+        self._conn.commit()
+
     def visible_names(self, project: str, environment: str = DEFAULT_ENVIRONMENT) -> list[str]:
         """Every name `resolve` could return for `project` in `environment`, never values."""
         found: set[str] = set()
