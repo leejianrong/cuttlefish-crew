@@ -121,6 +121,39 @@
     fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
+    // A phone keyboard composes a typed letter and sends it later, so a sticky Ctrl or Alt would
+    // wait for the next key. With one armed, take the composed letter now, send it with the
+    // modifier, and keep xterm from sending the rest of that composition as well.
+    const input = term.textarea;
+    let spent = false;
+    const swallow = (event: Event) => {
+      if (spent) event.stopImmediatePropagation();
+    };
+    input?.addEventListener("input", swallow, true);
+    input?.addEventListener(
+      "compositionupdate",
+      (event) => {
+        if (spent) return swallow(event);
+        const letter = event.data?.slice(-1);
+        if (!letter || (ctrl === "off" && alt === "off")) return;
+        event.stopImmediatePropagation();
+        send(encoder.encode(withMods(letter, ctrl !== "off", alt !== "off")));
+        ctrl = spend(ctrl);
+        alt = spend(alt);
+        spent = true;
+      },
+      true,
+    );
+    input?.addEventListener(
+      "compositionend",
+      (event) => {
+        if (!spent) return;
+        event.stopImmediatePropagation();
+        spent = false;
+        input.value = "";
+      },
+      true,
+    );
     term.onData((data) => {
       send(encoder.encode(withMods(data, ctrl !== "off", alt !== "off")));
       if (data.length === 1) {
