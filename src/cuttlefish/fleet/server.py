@@ -2020,7 +2020,8 @@ def create_app(
         await websocket.send_text(json.dumps({"type": "ready"}))
         opened = time.monotonic()
         last_input = opened
-        device = first.get("device") if isinstance(first.get("device"), str) else "local"
+        raw_device = first.get("device")
+        device = raw_device if isinstance(raw_device, str) else "local"
         entry = daemon.shells.add(project_id, device) if kind == "shell" else None
 
         async def watchdog() -> str:
