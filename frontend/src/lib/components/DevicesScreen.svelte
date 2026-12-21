@@ -7,6 +7,7 @@
     type DevicesState,
     type FleetClient,
     type RelayInfo,
+    type OpenShellInfo,
     type WorkerInfo,
   } from "../api";
   import { formatCode, pairingAddressProblem } from "../relay";
@@ -36,6 +37,7 @@
   let now = $state(Date.now() / 1000);
   let link = $state<string | null>(null);
   let workers = $state<WorkerInfo[]>([]);
+  let shells = $state<OpenShellInfo[]>([]);
   // The join command for a worker machine; like `link`, only good while its pairing is open.
   let joinCommand = $state<string | null>(null);
   let removingWorker = $state<string | null>(null);
@@ -82,6 +84,11 @@
       failed = false;
     } catch {
       failed = true;
+    }
+    try {
+      shells = (await client.listShells()).shells;
+    } catch {
+      shells = []; // below Admin the daemon refuses the list; there is nothing to show
     }
   }
 
@@ -173,6 +180,21 @@
   </header>
 
   <UsageCard {client} {workers} />
+
+  {#if shells.length > 0}
+    <section class="card attention">
+      <h2 class="title-medium">Open shells</h2>
+      {#each shells as shell (shell.id)}
+        <div class="device">
+          <p class="grow">
+            <span class="name">{shell.project}</span>
+            <span class="muted">from {shell.device === "local" ? "this PC" : shell.device}, open {Math.max(1, Math.round(shell.age_s / 60))} min</span>
+          </p>
+          <button class="btn btn-danger-text" disabled={working} onclick={() => act(() => client.killShell(shell.id), "The shell was closed.")}>Kill</button>
+        </div>
+      {/each}
+    </section>
+  {/if}
 
   {#if failed && !relay}
     <p class="status" role="status">Lost connection to the daemon. Retrying…</p>

@@ -811,7 +811,25 @@ def create_app(
         except DeviceError as exc:
             raise HTTPException(404, str(exc)) from exc
         _LOG.info("device %s (%s) revoked", device.id, device.name)
+        daemon.shells.kill_device(device_id)
         return device.as_json()
+
+    @app.get("/api/shells")
+    async def list_shells() -> dict[str, Any]:
+        """The shells open right now: project, device and age (CUT-319)."""
+        names = {p.id: p.name for p in daemon.projects.list()}
+        return {
+            "shells": [
+                {**shell, "project": names.get(str(shell["project_id"]), shell["project_id"])}
+                for shell in daemon.shells.list()
+            ]
+        }
+
+    @app.post("/api/shells/{shell_id}/kill")
+    async def kill_shell(shell_id: str) -> dict[str, Any]:
+        if not daemon.shells.kill(shell_id):
+            raise HTTPException(404, "no such open shell")
+        return {"killed": shell_id}
 
     @app.post("/api/usage/refresh")
     async def refresh_usage(request: Request) -> dict[str, Any]:
@@ -2002,6 +2020,8 @@ def create_app(
         await websocket.send_text(json.dumps({"type": "ready"}))
         opened = time.monotonic()
         last_input = opened
+        device = first.get("device") if isinstance(first.get("device"), str) else "local"
+        entry = daemon.shells.add(project_id, device) if kind == "shell" else None
 
         async def watchdog() -> str:
             """A shell closes after ``CUTTLEFISH_SHELL_IDLE_S`` without input from the person and
@@ -2009,6 +2029,8 @@ def create_app(
             activity: a forgotten ``tail -f`` must not keep a shell open."""
             idle_s, cap_s = _shell_limits()
             while True:
+                if entry is not None and entry.ended.is_set():
+                    return "killed"
                 now = time.monotonic()
                 if now - opened >= cap_s:
                     return "cap"
@@ -2042,7 +2064,6 @@ def create_app(
             asyncio.create_task(from_client()),
         ]
         guard = asyncio.create_task(watchdog()) if kind == "shell" else None
-        device = first.get("device") if isinstance(first.get("device"), str) else "local"
         if guard:
             _LOG.info("shell opened: project=%s device=%s", project_id, device)
         reason = "closed"
@@ -2055,6 +2076,8 @@ def create_app(
                 with contextlib.suppress(RuntimeError, WebSocketDisconnect):
                     await websocket.send_text(json.dumps({"type": "closed", "reason": reason}))
         finally:
+            if entry is not None:
+                daemon.shells.remove(entry)
             if guard:
                 _LOG.info(
                     "shell closed: project=%s device=%s reason=%s seconds=%d",
@@ -2067,7 +2090,7 @@ def create_app(
             await attach.close()
             # Already closed by the peer, or by uvicorn at shutdown (Ctrl-C with a browser open).
             with contextlib.suppress(RuntimeError, WebSocketDisconnect):
-                if reason in ("idle", "cap"):
+                if reason in ("idle", "cap", "killed"):
                     await websocket.close(code=4408, reason=f"shell closed: {reason}")
                 else:
                     await websocket.close()

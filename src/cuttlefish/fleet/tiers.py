@@ -162,6 +162,8 @@ ROUTE_TIERS: dict[tuple[str, str], Tier | None] = {
     ("DELETE", "/api/secrets/{name}"): Tier.ADMIN,
     ("POST", "/api/workers/pairing"): Tier.ADMIN,
     ("DELETE", "/api/workers/{worker_id}"): Tier.ADMIN,  # closes its channel, revokes its leases
+    ("GET", "/api/shells"): Tier.ADMIN,
+    ("POST", "/api/shells/{shell_id}/kill"): Tier.ADMIN,
     ("POST", "/api/stepup/register-options"): Tier.ADMIN,
     ("POST", "/api/stepup/register"): Tier.ADMIN,
     ("POST", "/api/devices/pairing"): Tier.ADMIN,

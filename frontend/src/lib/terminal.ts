@@ -81,7 +81,9 @@ export function describeClose(code: number, reason: string, kind: TerminalKind =
     // The daemon closed a shell on its own: idle, or the hard session cap. The tmux shell lives on.
     const why = reason.endsWith("idle")
       ? "it sat idle with no typing"
-      : "it reached the time limit for one session";
+      : reason.endsWith("killed")
+        ? "the owner closed it from the PC, or removed this device"
+        : "it reached the time limit for one session";
     return {
       kind: "ended",
       text: `The shell was closed because ${why}. It is still running in tmux; open the shell again to carry on.`,
