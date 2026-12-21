@@ -20,6 +20,9 @@ export interface OpenShellInfo {
   age_s: number;
 }
 
+const ticketHeader = (ticket?: string): Record<string, string> =>
+  ticket ? { "x-stepup-ticket": ticket } : {};
+
 export interface DeviceInfo {
   id: string;
   name: string;
@@ -1196,6 +1199,20 @@ export class FleetClient {
     return this.request(`/api/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
   }
 
+  /** One secret's value, after a passkey tap; `projectId` null is the shared scope (CUT-329). */
+  revealSecret(
+    projectId: string | null,
+    name: string,
+    env: string | undefined,
+    ticket: string,
+  ): Promise<{ value: string }> {
+    return this.request("/api/secrets/reveal", {
+      method: "POST",
+      body: JSON.stringify({ project_id: projectId, name, env }),
+      headers: ticketHeader(ticket),
+    });
+  }
+
   listShells(): Promise<{ shells: OpenShellInfo[] }> {
     return this.request("/api/shells");
   }
@@ -1280,16 +1297,18 @@ export class FleetClient {
     return this.request("/api/secrets");
   }
 
-  setSharedSecret(name: string, value: string): Promise<{ name: string }> {
+  setSharedSecret(name: string, value: string, ticket?: string): Promise<{ name: string }> {
     return this.request(`/api/secrets/${encodeURIComponent(name)}`, {
       method: "PUT",
       body: JSON.stringify({ value }),
+      headers: ticketHeader(ticket),
     });
   }
 
-  deleteSharedSecret(name: string): Promise<{ name: string }> {
+  deleteSharedSecret(name: string, ticket?: string): Promise<{ name: string }> {
     return this.request(`/api/secrets/${encodeURIComponent(name)}`, {
       method: "DELETE",
+      headers: ticketHeader(ticket),
     });
   }
 
@@ -1327,12 +1346,14 @@ export class FleetClient {
     name: string,
     value: string,
     env?: string,
+    ticket?: string,
   ): Promise<{ name: string }> {
     return this.request(
       `/api/projects/${id}/secrets/${encodeURIComponent(name)}${envQuery(env)}`,
       {
         method: "PUT",
         body: JSON.stringify({ value }),
+        headers: ticketHeader(ticket),
       },
     );
   }
@@ -1341,11 +1362,13 @@ export class FleetClient {
     id: string,
     name: string,
     env?: string,
+    ticket?: string,
   ): Promise<{ name: string }> {
     return this.request(
       `/api/projects/${id}/secrets/${encodeURIComponent(name)}${envQuery(env)}`,
       {
         method: "DELETE",
+        headers: ticketHeader(ticket),
       },
     );
   }

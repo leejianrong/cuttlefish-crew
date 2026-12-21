@@ -6,8 +6,10 @@
     SecretRow,
     SecretVersion,
   } from "../api";
+  import { withPasskey } from "../passkey";
   import { credentialNote, suggestedNames } from "../secrets";
   import Icon from "./Icon.svelte";
+  import RevealValue from "./RevealValue.svelte";
   import SecretDialog, { type SecretDialogState } from "./SecretDialog.svelte";
 
   let {
@@ -109,13 +111,13 @@
 
   async function save(name: string, value: string) {
     const replacing = own.some((row) => row.name === name);
-    await client.setProjectSecret(project.id, name, value, env);
+    await withPasskey(client, (t) => client.setProjectSecret(project.id, name, value, env, t));
     status = `${replacing ? "Replaced" : "Saved"} ${name}. It applies the next time the team starts.`;
     await load();
   }
 
   async function remove(name: string) {
-    await client.deleteProjectSecret(project.id, name, env);
+    await withPasskey(client, (t) => client.deleteProjectSecret(project.id, name, env, t));
     status = `Removed ${name}. Agents lose it the next time the team starts.`;
     await load();
   }
@@ -167,8 +169,8 @@
       </button>
     </div>
     <p class="body-medium muted info">
-      Secrets reach every role in this project as environment variables. Values can be replaced,
-      never shown. Changes apply the next time the team starts.
+      Secrets reach every role in this project as environment variables. Values stay hidden until
+      you tap Show and your passkey. Changes apply the next time the team starts.
     </p>
     <div class="envs" role="group" aria-label="Environment">
       {#each environments as name (name)}
@@ -204,7 +206,7 @@
               <div class="what">
                 <span class="name mono">{row.name}</span>
                 <span class="sub">
-                  <span class="sealed" role="img" aria-label="Value hidden">••••••••••••</span>
+                  <RevealValue {client} projectId={project.id} name={row.name} {env} />
                   {#if row.kind === "credential"}<span class="tag primary">Agent key</span>{/if}
                   {#if overrides(row)}<span class="tag">Wins over the shared one</span>{/if}
                 </span>
@@ -247,7 +249,7 @@
                 <div class="what">
                   <span class="name mono">{row.name}</span>
                   <span class="sub">
-                    <span class="sealed" role="img" aria-label="Value hidden">••••••••••••</span>
+                    <RevealValue {client} projectId={null} name={row.name} />
                     <span class="tag">Shared</span>
                     {#if row.kind === "credential"}<span class="tag primary">Agent key</span>{/if}
                   </span>

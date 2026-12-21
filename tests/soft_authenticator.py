@@ -69,3 +69,30 @@ class SoftAuthenticator:
 
 def challenge_of(options: dict[str, Any]) -> bytes:
     return base64url_to_bytes(options["challenge"])
+
+
+ORIGIN = "http://localhost:8420"  # localhost is a secure origin, so WebAuthn runs on it
+
+
+def enrol(client: Any, daemon: Any) -> SoftAuthenticator:
+    """Register a software passkey the way the page does, with the code the PC's terminal shows."""
+    key, head = SoftAuthenticator(), {"origin": ORIGIN}
+    code = daemon.stepup.enrolment_code()
+    options = client.post("/api/stepup/register-options", json={"code": code}, headers=head)
+    assert options.status_code == 200, options.text
+    done = client.post(
+        "/api/stepup/register",
+        json={"credential": key.create(options.json(), ORIGIN)},
+        headers=head,
+    )
+    assert done.json() == {"registered": 1}
+    return key
+
+
+def ticket(client: Any, key: SoftAuthenticator) -> str:
+    head = {"origin": ORIGIN}
+    options = client.post("/api/stepup/options", headers=head).json()
+    answer = client.post(
+        "/api/stepup/assert", json={"credential": key.get(options, ORIGIN)}, headers=head
+    )
+    return str(answer.json()["ticket"])

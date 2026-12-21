@@ -1,7 +1,7 @@
 // The passkey step-up before a shell opens (CUT-318). The daemon speaks WebAuthn JSON with
 // base64url fields; the browser wants buffers. Pure conversion lives here so it can be unit-tested.
 
-import type { FleetClient } from "./api";
+import { FleetApiError, type FleetClient } from "./api";
 
 type Json = Record<string, unknown>;
 
@@ -100,4 +100,19 @@ export async function enrolPasskey(
   })) as PublicKeyCredential | null;
   if (!credential) throw new Error("No passkey was made.");
   await client.stepUpRegister(credentialJson(credential), "this device");
+}
+
+/** Run `work`; if the daemon wants a passkey tap for it (a paired device editing a secret),
+ *  tap once and run it again with the ticket. */
+export async function withPasskey<T>(
+  client: FleetClient,
+  work: (ticket?: string) => Promise<T>,
+): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (!(error instanceof FleetApiError) || error.status !== 403 || !/passkey/i.test(error.message))
+      throw error;
+    return work(await shellTicket(client));
+  }
 }

@@ -463,3 +463,21 @@ async def test_the_tier_names_are_the_ones_the_adr_lists() -> None:
         "terminal",
         "admin",
     ]  # a worker sits below View and is no device tier (ADR-0057)
+
+
+async def test_an_admin_device_cannot_edit_or_reveal_a_secret_without_a_passkey_tap(
+    rig: Rig,
+) -> None:
+    device = await rig.pair()
+    await rig.owner.patch(f"/api/devices/{device.id}", headers=OWNER, json={"tier": "admin"})
+    browser = await rig.connect(device)
+    try:
+        for method, path, body in [
+            ("PUT", "/api/secrets/KEY", b'{"value":"v"}'),
+            ("DELETE", "/api/secrets/KEY", b""),
+            ("POST", "/api/secrets/reveal", b'{"name":"KEY"}'),
+        ]:
+            status, detail = await _status(browser, method, path, body)
+            assert status == 403 and "passkey" in detail, (method, path, status, detail)
+    finally:
+        await browser.close()

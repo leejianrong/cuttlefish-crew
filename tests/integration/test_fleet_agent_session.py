@@ -23,7 +23,9 @@ from cuttlefish.fleet.server import TOKEN_HEADER, create_app
 from cuttlefish.projects.store import ProjectStore
 from cuttlefish.sessions import SessionManager, Tmux
 from cuttlefish.sessions.tmux import session_name, shell_session_name
-from soft_authenticator import SoftAuthenticator
+from soft_authenticator import ORIGIN
+from soft_authenticator import enrol as _enrol
+from soft_authenticator import ticket as _ticket
 
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
 
@@ -160,33 +162,6 @@ def _wait_until_detached(rig: Rig, project_id: str, timeout: float = 10.0) -> No
 def _connect(client: TestClient, path: str, **headers: str) -> Any:
     """A websocket as a loopback browser would open it (the test client's own host is not)."""
     return client.websocket_connect(path, headers={"host": "127.0.0.1", **headers})
-
-
-ORIGIN = "http://localhost:8420"  # localhost is a secure origin, so WebAuthn runs on it
-
-
-def _enrol(client: TestClient, daemon: FleetDaemon) -> SoftAuthenticator:
-    """Register a software passkey the way the page does, with the code the PC's terminal shows."""
-    key, head = SoftAuthenticator(), {"origin": ORIGIN}
-    code = daemon.stepup.enrolment_code()
-    options = client.post("/api/stepup/register-options", json={"code": code}, headers=head)
-    assert options.status_code == 200, options.text
-    done = client.post(
-        "/api/stepup/register",
-        json={"credential": key.create(options.json(), ORIGIN)},
-        headers=head,
-    )
-    assert done.json() == {"registered": 1}
-    return key
-
-
-def _ticket(client: TestClient, key: SoftAuthenticator) -> str:
-    head = {"origin": ORIGIN}
-    options = client.post("/api/stepup/options", headers=head).json()
-    answer = client.post(
-        "/api/stepup/assert", json={"credential": key.get(options, ORIGIN)}, headers=head
-    )
-    return str(answer.json()["ticket"])
 
 
 def _auth(ws: Any, token: str = "t", **extra: Any) -> None:

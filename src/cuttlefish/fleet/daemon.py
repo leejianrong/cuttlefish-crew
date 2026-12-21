@@ -1306,6 +1306,18 @@ class FleetDaemon:
         with self._secrets() as store:
             store.set(scope, name, value, environment, actor=actor)
 
+    def reveal_secret(
+        self,
+        project_id: str | None,
+        name: str,
+        environment: str = DEFAULT_ENVIRONMENT,
+        actor: str = LOCAL_ACTOR,
+    ) -> str | None:
+        """A secret's newest value, for the owner to read; the store audits the reveal."""
+        scope = SHARED_SCOPE if project_id is None else self._projects.get(project_id).secrets_scope
+        with self._secrets() as store:
+            return store.get(scope, name, environment, actor=actor)
+
     def delete_secret(
         self,
         project_id: str | None,

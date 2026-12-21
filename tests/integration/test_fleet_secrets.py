@@ -24,6 +24,7 @@ from cuttlefish.fleet.daemon import FleetDaemon
 from cuttlefish.fleet.server import TOKEN_HEADER, create_app
 from cuttlefish.projects.store import ProjectStore
 from cuttlefish.secrets.store import SecretsStore, generate_key
+from soft_authenticator import ORIGIN, enrol, ticket
 
 VALUE = "ghp_canary_value_0123456789"
 
@@ -372,3 +373,22 @@ async def test_fifteen_projects_started_together_each_see_only_their_own_secrets
         assert mine == {f"P{n}_TOKEN"} and "SHARED_TOKEN" in names
         journal = (Path(root) / ".cuttlefish" / "episodic.db").read_bytes()
         assert b"canary_value" not in journal
+
+
+def test_a_reveal_needs_a_passkey_ticket_works_once_and_is_audited(
+    client: TestClient, daemon: FleetDaemon, tmp_path: Path, key: str
+) -> None:
+    project = _project(client, tmp_path)
+    client.put(f"/api/projects/{project}/secrets/TOKEN", json={"value": VALUE})
+    body = {"project_id": project, "name": "TOKEN"}
+    passkey = enrol(client, daemon)
+    head = {"origin": ORIGIN}
+    assert client.post("/api/secrets/reveal", json=body, headers=head).status_code == 403
+    tap = {**head, "x-stepup-ticket": ticket(client, passkey)}
+    assert client.post("/api/secrets/reveal", json=body, headers=tap).json() == {"value": VALUE}
+    assert client.post("/api/secrets/reveal", json=body, headers=tap).status_code == 403
+    again = {**head, "x-stepup-ticket": ticket(client, passkey)}
+    missing = {"project_id": project, "name": "NOPE"}
+    assert client.post("/api/secrets/reveal", json=missing, headers=again).status_code == 404
+    events = [line["event"] for line in client.get("/api/secrets/audit").json()["lines"]]
+    assert events[0] == "reveal" and "set" in events
