@@ -65,6 +65,7 @@ describe("describeClose", () => {
   it("says why the daemon closed a shell on its own", () => {
     expect(describeClose(4408, "shell closed: idle", "shell").text).toContain("idle");
     expect(describeClose(4408, "shell closed: cap", "shell").text).toContain("time limit");
+    expect(describeClose(4408, "shell closed: killed", "shell").text).toContain("owner closed it");
   });
 
   it("names the daemon's own codes", () => {

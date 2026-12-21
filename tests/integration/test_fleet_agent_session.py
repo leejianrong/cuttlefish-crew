@@ -925,6 +925,24 @@ def test_a_shell_closes_at_the_cap_even_when_typing(
     assert reason == ("cap", 4408)
 
 
+def test_an_open_shell_is_listed_and_the_owner_can_kill_it(rig: Rig) -> None:
+    project = rig.store.register(name="alpha", root=str(rig.root), backend="claude-code")
+    daemon = rig.daemon()
+    client = _client(daemon)
+    ticket = _ticket(client, _enrol(client, daemon))
+    assert client.get("/api/shells").json() == {"shells": []}
+    with _connect(client, f"/api/projects/{project.id}/terminal") as ws:
+        _auth(ws, kind="shell", ticket=ticket)
+        assert json.loads(ws.receive_text()) == {"type": "ready"}
+        (shell,) = client.get("/api/shells").json()["shells"]
+        assert shell["project_id"] == project.id and shell["project"] == "alpha"
+        assert shell["device"] == "local"
+        assert client.post("/api/shells/nope/kill").status_code == 404
+        assert client.post(f"/api/shells/{shell['id']}/kill").json() == {"killed": shell["id"]}
+        assert _read_until_closed(ws) == ("killed", 4408)
+    assert client.get("/api/shells").json() == {"shells": []}
+
+
 def _read_until_closed(ws: Any, keep_typing: bool = False) -> tuple[str, int]:
     said = ""
     deadline = time.monotonic() + 15

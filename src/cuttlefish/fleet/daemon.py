@@ -91,6 +91,7 @@ from cuttlefish.fleet.placement import Placement, RemoteTeam
 from cuttlefish.fleet.prstatus import PrComments, PrStatus, read_pr_comments, read_pr_status
 from cuttlefish.fleet.pullrequest import PullRequest, open_pull_request
 from cuttlefish.fleet.scheduler import Scheduler
+from cuttlefish.fleet.shells import ShellRegistry
 from cuttlefish.fleet.stacks import Page, StackBoard, StackError
 from cuttlefish.fleet.status import RoleStatus, role_statuses, roles_in
 from cuttlefish.fleet.stepup import StepUp
@@ -425,6 +426,8 @@ class FleetDaemon:
         #: Where the dashboard's secrets live: ``~/.cuttlefish/secrets.db`` unless a test says.
         self._secrets_db = secrets_db
         self._stepup: StepUp | None = None
+        #: The shells open right now, for the owner to list and end (CUT-319).
+        self.shells = ShellRegistry()
         self._running: dict[str, RunningTeam] = {}
         #: Teams running on worker machines (ADR-0057); `lookup` is set once workers exist.
         self.placement = Placement()

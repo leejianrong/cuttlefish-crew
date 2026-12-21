@@ -11,6 +11,15 @@ import type { BackendUsage, UsageView } from "./usage";
 import { terminalPath } from "./terminal";
 
 /** A device paired through the relay (ADR-0039). Never carries a key or a secret. */
+/** A shell open right now (CUT-319). */
+export interface OpenShellInfo {
+  id: string;
+  project_id: string;
+  project: string;
+  device: string;
+  age_s: number;
+}
+
 export interface DeviceInfo {
   id: string;
   name: string;
@@ -1185,6 +1194,14 @@ export class FleetClient {
 
   revokeDevice(deviceId: string): Promise<DeviceInfo> {
     return this.request(`/api/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE" });
+  }
+
+  listShells(): Promise<{ shells: OpenShellInfo[] }> {
+    return this.request("/api/shells");
+  }
+
+  killShell(id: string): Promise<{ killed: string }> {
+    return this.request(`/api/shells/${encodeURIComponent(id)}/kill`, { method: "POST" });
   }
 
   listWorkers(): Promise<{ workers: WorkerInfo[] }> {
