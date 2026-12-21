@@ -654,8 +654,8 @@ many projects lose it).
 
 A project's **Secrets** tab has environment chips (`default`, `prod`, ...; type a name to add one) and a **History** button on each
 secret that lists its versions with a **Restore** for any older one (a restore writes a new version). A project's own
-environment falls back to `default`, then to the shared secrets (ADR-0058). It lists its secrets (a lock, the name and a fixed run of dots: values are never shown), adds and replaces
-one in a dialog, and removes one after a confirmation. Secrets shared with every project show read-only below. An agent key is
+environment falls back to `default`, then to the shared secrets (ADR-0058). It lists its secrets (a lock, the name and a fixed run of dots; **Show** asks for a passkey tap, then shows the value for ten seconds and writes a `reveal` line to the audit log), adds and replaces
+one in a dialog, and removes one after a confirmation. From a paired phone, adding, replacing and removing a secret also asks for a passkey tap (CUT-329); the PC's own browser is not asked. Secrets shared with every project show read-only below. An agent key is
 marked, with a line saying who can see it. With no secrets key the tab explains how to turn secrets on and offers no form.
 
 Secrets set through the daemon are stored encrypted in `~/.cuttlefish/secrets.db`, one file for every project, under

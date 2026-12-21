@@ -1542,7 +1542,7 @@ def create_app(
         except ProjectNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
 
-    # -- secrets: names and kinds out, values in and never back (ADR-0006) ----------------------
+    # -- secrets: names and kinds out, values in; one passkey-gated reveal route (ADR-0006, CUT-329) --
 
     async def _secret_value(request: Request) -> str:
         body = await _json_body(request)
@@ -1558,6 +1558,15 @@ def create_app(
         actor: str = getattr(request.state, "actor", LOCAL_ACTOR)
         return actor
 
+    def _stepped_up(request: Request, *, always: bool = False) -> None:
+        """A paired device's secret edit, and any reveal, needs a fresh passkey ticket in
+        ``x-stepup-ticket`` (CUT-329). The owner's own browser edits as before; ``always`` is for a
+        reveal, which asks the owner too."""
+        if not _stepup_required() or not (always or _actor(request).startswith("device:")):
+            return
+        if not daemon.stepup.consume(request.headers.get("x-stepup-ticket")):
+            raise HTTPException(403, "Tap your passkey to do this.")
+
     @app.get("/api/projects/{project_id}/secrets")
     async def list_project_secrets(project_id: str, request: Request) -> dict[str, Any]:
         try:
@@ -1569,6 +1578,7 @@ def create_app(
 
     @app.put("/api/projects/{project_id}/secrets/{name}")
     async def set_project_secret(project_id: str, name: str, request: Request) -> dict[str, Any]:
+        _stepped_up(request)
         value = await _secret_value(request)
         try:
             daemon.set_secret(project_id, name, value, _env(request), _actor(request))
@@ -1582,6 +1592,7 @@ def create_app(
 
     @app.delete("/api/projects/{project_id}/secrets/{name}")
     async def delete_project_secret(project_id: str, name: str, request: Request) -> dict[str, Any]:
+        _stepped_up(request)
         try:
             removed = daemon.delete_secret(project_id, name, _env(request), _actor(request))
         except ProjectNotFoundError as exc:
@@ -1620,6 +1631,27 @@ def create_app(
             raise HTTPException(404, f"{name} has no version {version}") from exc
         return {"name": name, "version": new}
 
+    @app.post("/api/secrets/reveal")
+    async def reveal_secret(request: Request) -> dict[str, Any]:
+        """One secret's value, for the owner to read for a few seconds (CUT-329). Needs a passkey
+        ticket whoever asks, and writes a `reveal` audit line. Admin tier."""
+        _stepped_up(request, always=True)
+        body = await _json_body(request)
+        project_id, name = body.get("project_id"), body.get("name")
+        if not isinstance(name, str) or not (project_id is None or isinstance(project_id, str)):
+            raise HTTPException(400, "'name' and an optional 'project_id' are required")
+        raw_env = body.get("env")
+        env = raw_env if isinstance(raw_env, str) else DEFAULT_ENVIRONMENT
+        try:
+            value = daemon.reveal_secret(project_id, name, env, _actor(request))
+        except ProjectNotFoundError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except SecretsUnavailableError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if value is None:
+            raise HTTPException(404, f"no secret {name!r}")
+        return {"value": value}
+
     @app.get("/api/secrets/audit")
     async def secrets_audit(request: Request) -> dict[str, Any]:
         raw = request.query_params.get("limit", "50")
@@ -1635,9 +1667,10 @@ def create_app(
 
     @app.put("/api/secrets/{name}")
     async def set_shared_secret(name: str, request: Request) -> dict[str, Any]:
+        _stepped_up(request)
         value = await _secret_value(request)
         try:
-            daemon.set_secret(None, name, value)
+            daemon.set_secret(None, name, value, actor=_actor(request))
         except SecretsUnavailableError as exc:
             raise HTTPException(409, str(exc)) from exc
         except ValueError as exc:
@@ -1645,9 +1678,10 @@ def create_app(
         return {"name": name, "scope": "shared"}
 
     @app.delete("/api/secrets/{name}")
-    async def delete_shared_secret(name: str) -> dict[str, Any]:
+    async def delete_shared_secret(name: str, request: Request) -> dict[str, Any]:
+        _stepped_up(request)
         try:
-            removed = daemon.delete_secret(None, name)
+            removed = daemon.delete_secret(None, name, actor=_actor(request))
         except SecretsUnavailableError as exc:
             raise HTTPException(409, str(exc)) from exc
         if not removed:

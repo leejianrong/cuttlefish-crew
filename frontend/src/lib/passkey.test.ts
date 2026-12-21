@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   b64urlToBuffer,
   bufferToB64url,
@@ -31,5 +31,38 @@ describe("passkey conversion", () => {
     expect(new Uint8Array(make.user.id as ArrayBuffer)).toEqual(
       new Uint8Array([4, 5, 6]),
     );
+  });
+});
+
+describe("withPasskey", () => {
+  it("runs the work again with a ticket only when the daemon asks for a passkey", async () => {
+    const { withPasskey } = await import("./passkey");
+    const { FleetApiError } = await import("./api");
+    const credential = {
+      id: "c",
+      rawId: new Uint8Array([1]).buffer,
+      type: "public-key",
+      response: { clientDataJSON: new Uint8Array([1]).buffer, authenticatorData: new Uint8Array([1]).buffer, signature: new Uint8Array([1]).buffer },
+      getClientExtensionResults: () => ({}),
+    };
+    vi.stubGlobal("navigator", { credentials: { get: async () => credential } });
+    const client = {
+      stepUpOptions: async () => ({ challenge: "AQ", allowCredentials: [] }),
+      stepUpAssert: async () => ({ ticket: "T1" }),
+    } as never;
+    const calls: (string | undefined)[] = [];
+    const work = async (ticket?: string) => {
+      calls.push(ticket);
+      if (!ticket) throw new FleetApiError(403, "Tap your passkey to do this.");
+      return "done";
+    };
+    expect(await withPasskey(client, work)).toBe("done");
+    expect(calls).toEqual([undefined, "T1"]);
+    await expect(
+      withPasskey(client, async () => {
+        throw new FleetApiError(403, "This device is not allowed");
+      }),
+    ).rejects.toThrow("not allowed");
+    vi.unstubAllGlobals();
   });
 });

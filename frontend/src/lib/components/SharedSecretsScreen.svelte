@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { withPasskey } from "../passkey";
   import type { FleetClient, SharedSecrets } from "../api";
   import {
     CREDENTIAL_NAMES,
@@ -7,6 +8,7 @@
     sharedRemovalNote,
   } from "../secrets";
   import Icon from "./Icon.svelte";
+  import RevealValue from "./RevealValue.svelte";
   import SecretDialog, { type SecretDialogState } from "./SecretDialog.svelte";
 
   let { client }: { client: FleetClient } = $props();
@@ -43,13 +45,13 @@
 
   async function save(name: string, value: string) {
     const replacing = rows.some((row) => row.name === name);
-    await client.setSharedSecret(name, value);
+    await withPasskey(client, (t) => client.setSharedSecret(name, value, t));
     status = `${replacing ? "Replaced" : "Saved"} ${name} for every project. It applies the next time a team starts.`;
     await load();
   }
 
   async function remove(name: string) {
-    await client.deleteSharedSecret(name);
+    await withPasskey(client, (t) => client.deleteSharedSecret(name, t));
     status = `Removed ${name}. Projects without their own value lose it the next time their team starts.`;
     await load();
   }
@@ -69,7 +71,7 @@
     <div>
       <h1 class="headline-medium">Secrets</h1>
       <p class="body-large muted">
-        Shared with every project. Values can be replaced, never shown. A project's own secret of
+        Shared with every project. Values stay hidden until you tap Show and your passkey. A project's own secret of
         the same name wins over the shared one.
       </p>
     </div>
@@ -131,7 +133,7 @@
               <div class="what">
                 <span class="name mono">{row.name}</span>
                 <span class="sub">
-                  <span class="sealed" role="img" aria-label="Value hidden">••••••••••••</span>
+                  <RevealValue {client} projectId={null} name={row.name} env={undefined} />
                   {#if row.kind === "credential"}<span class="tag primary">Agent key</span>{/if}
                   {#if overrideTag(row.overridden_in)}
                     <span class="tag">{overrideTag(row.overridden_in)}</span>
