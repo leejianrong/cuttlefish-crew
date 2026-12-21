@@ -1542,7 +1542,7 @@ def create_app(
         except ProjectNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
 
-    # -- secrets: names and kinds out, values in; one passkey-gated reveal route (ADR-0006, CUT-329) --
+    # -- secrets: names out, values in; one passkey-gated reveal route (ADR-0006, CUT-329) ----
 
     async def _secret_value(request: Request) -> str:
         body = await _json_body(request)
