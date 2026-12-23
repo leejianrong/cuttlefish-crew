@@ -2,10 +2,10 @@
 
     uv run python scripts/soak_fleet.py --hours 3 [--projects 15] [--out /tmp/soak]
 
-Starts its own ``cuttlefish serve`` in a scratch HOME (never yours), with a fake ``claude`` that calls
-no model. Registers N projects, each with its own canary secret, starts each one's agent session in
-tmux, then loops for the given time: rotate a random project's secret, raise a decision card with a
-unique question, answer older ones. Every cycle it checks that
+Starts its own ``cuttlefish serve`` in a scratch HOME (never yours), with a fake ``claude`` that
+calls no model. Registers N projects, each with its own canary secret, starts each one's agent
+session in tmux, then loops for the given time: rotate a random project's secret, raise a
+decision card with a unique question, answer older ones. Every cycle it checks that
 
 * the pending cards are exactly the ones raised and not yet answered (none lost, none duplicated),
 * a project's secrets list names only its own secret, and no canary value appears in any API answer,
@@ -92,9 +92,7 @@ def main() -> int:
     try:
         base, token = wait_for_daemon(out / "serve.log")
         # `uv run` is the parent; the daemon is its child.
-        pid = int(
-            subprocess.check_output(["pgrep", "-P", str(daemon.pid)]).split()[0]
-        )
+        pid = int(subprocess.check_output(["pgrep", "-P", str(daemon.pid)]).split()[0])
         run(base, token, pid, home, out, args, violations)
     finally:
         daemon.terminate()
@@ -125,14 +123,18 @@ def wait_for_daemon(log: Path) -> tuple[str, str]:
     raise SystemExit("the daemon never printed its address")
 
 
-def run(
-    base: str, token: str, pid: int, home: Path, out: Path, args: Any, bad: list[str]
-) -> None:
+def run(base: str, token: str, pid: int, home: Path, out: Path, args: Any, bad: list[str]) -> None:
     n = args.projects
     canary: dict[str, str] = {}
     ids: list[str] = []
     roots: list[Path] = []
-    call(base, token, "PUT", "/api/secrets/SHARED_TOKEN", {"value": "canary-shared-" + secrets.token_hex(8)})
+    call(
+        base,
+        token,
+        "PUT",
+        "/api/secrets/SHARED_TOKEN",
+        {"value": "canary-shared-" + secrets.token_hex(8)},
+    )
     for i in range(n):
         root = home / "projects" / f"p{i}"
         root.mkdir(parents=True)
@@ -143,10 +145,15 @@ def run(
         )  # fmt: skip
         ids.append(project["id"])
         canary[ids[i]] = f"canary-{i:02d}-{secrets.token_hex(8)}"
-        call(base, token, "PUT", f"/api/projects/{ids[i]}/secrets/P{i}_TOKEN", {"value": canary[ids[i]]})
+        call(
+            base,
+            token,
+            "PUT",
+            f"/api/projects/{ids[i]}/secrets/P{i}_TOKEN",
+            {"value": canary[ids[i]]},
+        )
     for pid_ in ids:
         call(base, token, "POST", f"/api/projects/{pid_}/agent-session/start", {})
-    all_canaries = lambda: [*canary.values()]  # noqa: E731
 
     samples = (out / "samples.csv").open("w")
     samples.write("minute,rss_mb,cpu_s\n")
@@ -163,7 +170,13 @@ def run(
         action = random.random()
         if action < 0.4:
             canary[ids[i]] = f"canary-{i:02d}-{secrets.token_hex(8)}"
-            call(base, token, "PUT", f"/api/projects/{ids[i]}/secrets/P{i}_TOKEN", {"value": canary[ids[i]]})
+            call(
+                base,
+                token,
+                "PUT",
+                f"/api/projects/{ids[i]}/secrets/P{i}_TOKEN",
+                {"value": canary[ids[i]]},
+            )
             rotations += 1
         elif action < 0.8 or not pending:
             question = f"soak-q-{raised}-project-{i}"
@@ -176,11 +189,17 @@ def run(
         else:
             rid = random.choice(list(pending))
             owner = next(c["project_id"] for c in listing(base, token) if c["id"] == rid)
-            call(base, token, "POST", f"/api/projects/{owner}/requests/{rid}/answer", {"answer": "answer", "text": "A"})
+            call(
+                base,
+                token,
+                "POST",
+                f"/api/projects/{owner}/requests/{rid}/answer",
+                {"answer": "answer", "text": "A"},
+            )
             del pending[rid]
             answered += 1
         check_cards(base, token, pending, bad)
-        check_secrets(base, token, ids, bad, all_canaries(), canary)
+        check_secrets(base, token, ids, bad, [*canary.values()], canary)
         now = time.monotonic()
         if now >= next_sample:
             rss_kb, ticks = rss_and_ticks(pid)
@@ -232,7 +251,12 @@ def check_cards(base: str, token: str, pending: dict[str, str], bad: list[str]) 
 
 
 def check_secrets(
-    base: str, token: str, ids: list[str], bad: list[str], canaries: list[str], canary: dict[str, str]
+    base: str,
+    token: str,
+    ids: list[str],
+    bad: list[str],
+    canaries: list[str],
+    canary: dict[str, str],
 ) -> None:
     k = random.randrange(len(ids))
     body = json.dumps(call(base, token, "GET", f"/api/projects/{ids[k]}/secrets"))
