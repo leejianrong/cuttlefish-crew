@@ -36,8 +36,12 @@ jobs:
           set -euo pipefail
           uv export --frozen --no-emit-project -o requirements-audit.txt
           echo "audited packages: $(grep -cE '^[A-Za-z0-9._-]+==' requirements-audit.txt)"
+      # wcmatch 11.2 comes only through e2b (opt-in sandbox provider), which holds it below the fixed
+      # 13.0.0. Remove this ignore when e2b allows wcmatch 13 (CUT-400).
       - name: pip-audit (frozen lockfile)
-        run: uvx pip-audit --requirement requirements-audit.txt --disable-pip --strict
+        run: >-
+          uvx pip-audit --requirement requirements-audit.txt --disable-pip --strict
+          --ignore-vuln CVE-2026-141598
 
   secrets:
     name: Secret scan (gitleaks)
