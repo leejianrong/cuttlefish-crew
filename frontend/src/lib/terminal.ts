@@ -32,6 +32,11 @@ export function authMessage(
   return JSON.stringify({ type: "auth", token, size: { cols, rows }, kind, ticket });
 }
 
+/** Any message from the page resets the daemon's idle clock; this one says nothing else. */
+export function keepOpenMessage(): string {
+  return JSON.stringify({ type: "keepalive" });
+}
+
 export function resizeMessage(cols: number, rows: number): string {
   return JSON.stringify({ type: "resize", cols, rows });
 }

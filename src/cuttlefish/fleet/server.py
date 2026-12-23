@@ -2061,8 +2061,12 @@ def create_app(
         async def watchdog() -> str:
             """A shell closes after ``CUTTLEFISH_SHELL_IDLE_S`` without input from the person and
             at ``CUTTLEFISH_SHELL_MAX_S`` whatever they do (CUT-318). Output does not count as
-            activity: a forgotten ``tail -f`` must not keep a shell open."""
+            activity: a forgotten ``tail -f`` must not keep a shell open. A minute before the idle
+            close (half the idle time when that is shorter) the client gets a ``warning``; any
+            input, or a ``keepalive`` message, resets the clock (CUT-399)."""
             idle_s, cap_s = _shell_limits()
+            lead = min(60.0, idle_s / 2)
+            warned_for = -1.0
             while True:
                 if entry is not None and entry.ended.is_set():
                     return "killed"
@@ -2071,6 +2075,12 @@ def create_app(
                     return "cap"
                 if now - last_input >= idle_s:
                     return "idle"
+                if now - last_input >= idle_s - lead and warned_for != last_input:
+                    warned_for = last_input
+                    with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+                        await websocket.send_text(
+                            json.dumps({"type": "warning", "seconds": round(lead)})
+                        )
                 await asyncio.sleep(min(1.0, cap_s - (now - opened), idle_s - (now - last_input)))
 
         async def to_client() -> None:

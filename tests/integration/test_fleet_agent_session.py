@@ -885,6 +885,24 @@ def test_a_shell_closes_when_idle_and_says_why(rig: Rig, monkeypatch: pytest.Mon
     assert reason == ("idle", 4408)
 
 
+def test_an_idle_shell_warns_first_and_keep_open_resets_the_clock(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CUT-399: a warning before the idle close; a ``keepalive`` buys another full idle period."""
+    monkeypatch.setenv("CUTTLEFISH_SHELL_IDLE_S", "4")
+    project = rig.store.register(name="alpha", root=str(rig.root), backend="claude-code")
+    daemon = rig.daemon()
+    client = _client(daemon)
+    ticket = _ticket(client, _enrol(client, daemon))
+    with _connect(client, f"/api/projects/{project.id}/terminal") as ws:
+        _auth(ws, kind="shell", ticket=ticket)
+        assert json.loads(ws.receive_text()) == {"type": "ready"}
+        assert _next_text(ws) == {"type": "warning", "seconds": 2}
+        ws.send_text(json.dumps({"type": "keepalive"}))
+        assert _next_text(ws) == {"type": "warning", "seconds": 2}
+        assert _read_until_closed(ws) == ("idle", 4408)
+
+
 def test_a_shell_closes_at_the_cap_even_when_typing(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -916,6 +934,14 @@ def test_an_open_shell_is_listed_and_the_owner_can_kill_it(rig: Rig) -> None:
         assert client.post(f"/api/shells/{shell['id']}/kill").json() == {"killed": shell["id"]}
         assert _read_until_closed(ws) == ("killed", 4408)
     assert client.get("/api/shells").json() == {"shells": []}
+
+
+def _next_text(ws: Any) -> dict[str, Any]:
+    """The next JSON control message, skipping the shell's own output."""
+    while True:
+        message = ws.receive()
+        if message.get("text"):
+            return dict(json.loads(message["text"]))
 
 
 def _read_until_closed(ws: Any, keep_typing: bool = False) -> tuple[str, int]:
