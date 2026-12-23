@@ -11,6 +11,7 @@
     authMessage,
     TERMINAL_KINDS,
     describeClose,
+    keepOpenMessage,
     resizeMessage,
     type CloseInfo,
     type TerminalKind,
@@ -55,6 +56,7 @@
   let host: HTMLDivElement | undefined = $state();
   let status = $state<"idle" | "connecting" | "connected" | "closed">("idle");
   let closed = $state<CloseInfo | null>(null);
+  let closingSoon = $state(false);
   let starting = $state(false);
   // On a phone the screen is sized to the space left between the header and the bottom bar, so
   // the key row sits right under it instead of beneath the bar (CUT-98). Null means CSS decides.
@@ -201,6 +203,7 @@
   }
 
   function send(data: Uint8Array<ArrayBuffer>) {
+    closingSoon = false;
     if (socket?.readyState === WebSocket.OPEN) socket.send(data);
   }
 
@@ -273,10 +276,11 @@
     ws.onopen = () => ws.send(authMessage(client.token, terminal.cols, terminal.rows, kind, ticket));
     ws.onmessage = (event) => {
       if (typeof event.data === "string") {
-        if ((JSON.parse(event.data) as { type?: string }).type === "ready") {
+        const type = (JSON.parse(event.data) as { type?: string }).type;
+        if (type === "ready") {
           status = "connected";
           terminal.focus();
-        }
+        } else if (type === "warning") closingSoon = true;
         return;
       }
       terminal.write(new Uint8Array(event.data as ArrayBuffer));
@@ -285,6 +289,7 @@
       if (socket !== ws) return;
       socket = null;
       status = "closed";
+      closingSoon = false;
       closed = describeClose(event.code, event.reason, kind);
     };
   }
@@ -488,6 +493,18 @@
     <div class="notice" role="alert" data-testid="stepup-error">
       <p class="body-medium">{stepUpError}</p>
       <button class="btn btn-tonal" onclick={openShell}>Try again</button>
+    </div>
+  {/if}
+
+  {#if closingSoon}
+    <div class="notice" role="status" data-testid="idle-warning">
+      <p class="body-medium">Closing soon: tap to keep it open.</p>
+      <button
+        class="btn btn-tonal"
+        onclick={() => {
+          socket?.send(keepOpenMessage());
+          closingSoon = false;
+        }}>Keep open</button>
     </div>
   {/if}
 

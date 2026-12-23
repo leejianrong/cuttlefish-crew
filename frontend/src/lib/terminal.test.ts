@@ -5,6 +5,7 @@ import {
   KEY_ROW,
   authMessage,
   describeClose,
+  keepOpenMessage,
   resizeMessage,
   terminalUrl,
 } from "./terminal";
@@ -87,5 +88,11 @@ describe("describeClose", () => {
     expect(describeClose(1000, "").kind).toBe("ended");
     expect(describeClose(1000, "").text).toContain("The agent is still running");
     expect(describeClose(1006, "", "shell").text).toContain("The shell is still running");
+  });
+});
+
+describe("keepOpenMessage", () => {
+  it("is a keepalive the daemon counts as activity", () => {
+    expect(JSON.parse(keepOpenMessage())).toEqual({ type: "keepalive" });
   });
 });
