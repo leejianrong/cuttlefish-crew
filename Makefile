@@ -7,8 +7,8 @@ help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
-dev: ## Sync the dev environment (uv sync)
-	uv sync
+dev: ## Sync the dev environment (uv sync, with the optional e2b extra)
+	uv sync --extra e2b
 
 # The one-command way to actually see the dashboard running (slice D2,
 # dev-playbook's own "runnable in one command" guidance) -- one process now,

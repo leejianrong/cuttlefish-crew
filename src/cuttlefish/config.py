@@ -217,8 +217,13 @@ def resolve_sandbox_provider() -> SandboxProvider | None:
         except DockerNotAvailableError as exc:
             raise ConfigError(str(exc)) from exc
     if choice == "e2b":
-        from cuttlefish.sandbox.e2b import E2bSandboxProvider, MissingApiKeyError
-
+        try:
+            from cuttlefish.sandbox.e2b import E2bSandboxProvider, MissingApiKeyError
+        except ImportError as exc:
+            raise ConfigError(
+                f"{SANDBOX_ENV}=e2b needs the e2b extra: uv sync --extra e2b "
+                "(or pip install 'cuttlefish[e2b]')"
+            ) from exc
         try:
             return E2bSandboxProvider()
         except MissingApiKeyError as exc:

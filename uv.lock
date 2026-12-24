@@ -457,13 +457,17 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
-    { name = "e2b" },
     { name = "httpx" },
     { name = "mcp" },
     { name = "python-dotenv" },
     { name = "satay", extra = ["studio"] },
     { name = "webauthn" },
     { name = "websockets" },
+]
+
+[package.optional-dependencies]
+e2b = [
+    { name = "e2b" },
 ]
 
 [package.dev-dependencies]
@@ -478,7 +482,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=42" },
-    { name = "e2b", specifier = ">=2.0" },
+    { name = "e2b", marker = "extra == 'e2b'", specifier = ">=2.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mcp", specifier = ">=2.2.0" },
     { name = "python-dotenv", specifier = ">=1.2.3" },
@@ -486,6 +490,7 @@ requires-dist = [
     { name = "webauthn", specifier = ">=3.0.1" },
     { name = "websockets", specifier = ">=17.2" },
 ]
+provides-extras = ["e2b"]
 
 [package.metadata.requires-dev]
 dev = [

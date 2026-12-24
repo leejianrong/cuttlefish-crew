@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+pytest.importorskip("e2b")
+
 from cuttlefish.sandbox.e2b import E2bSandboxProvider, MissingApiKeyError
 from cuttlefish.sandbox.provider import SandboxError, SandboxSpec
 

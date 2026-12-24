@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import pytest
 
+pytest.importorskip("e2b")
+
 from cuttlefish.sandbox import E2bSandboxProvider, SandboxSpec
 
 

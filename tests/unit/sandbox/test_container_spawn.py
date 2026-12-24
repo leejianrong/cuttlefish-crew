@@ -74,6 +74,7 @@ def test_the_container_provider_is_a_streaming_provider(fake_docker: tuple[str, 
 
 
 def test_e2b_is_not_a_streaming_provider() -> None:
+    pytest.importorskip("e2b")
     from cuttlefish.sandbox.e2b import E2bSandboxProvider
 
     assert not isinstance(E2bSandboxProvider(api_key="x"), StreamingSandboxProvider)
